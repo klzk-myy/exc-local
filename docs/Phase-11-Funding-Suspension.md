@@ -228,7 +228,7 @@ Implement funding via banking rails (SWIFT, SEPA, FedNow, ACH, CHAPS, TARGET2), 
 
 **Implementation:**
 1. Scopes: `POST /api/v1/admin/kill-switch {scope: GLOBAL|ACCOUNT|INSTRUMENT|FIX_SESSION, target_id}` — Risk Manager+, dual control for GLOBAL; ACCOUNT/INSTRUMENT/FIX_SESSION single-approver allowed.
-2. Redis flags: `halt:account:{id}`, `halt:instrument:{symbol}`, `halt:fixsession:{id}`; C++ PreTradeChecker reads account+instrument flags in-process (check 1/2 extension), FIX-session flag enforced at the gateway session layer (flag + admin surface built here; enforcement wired when the FIX gateway lands in Phase-18 — Task 18.3.9 reads `halt:fixsession:{id}`).
+2. Redis flags: `halt:account:{id}`, `halt:instrument:{symbol}`, `halt:fix_session:{id}`; C++ PreTradeChecker reads account+instrument flags in-process (check 1/2 extension), FIX-session flag enforced at the gateway session layer (flag + admin surface built here; enforcement wired when the FIX gateway lands in Phase-18 — Task 18.3.9 reads `halt:fix_session:{id}`).
 3. Scoped kill rejects new orders for the scope only (`TRADING_HALTED` with scope in error detail); cancels still allowed (cancel-only behavior consistent with HALT semantics).
 4. All scoped kills logged in admin audit log with scope, target, approver(s).
 

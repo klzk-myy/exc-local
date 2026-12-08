@@ -68,7 +68,7 @@ Implement production deployment: bare metal C++ core provisioning, Kubernetes Go
 **SDD Checklist:**
 - [x] Spec checkpoint: K8s Go services with HPA — defined first, validated against spec
 - [x] All spec checkpoints pass after implementation
-- [x] Docker alternative (2026-10-02, prod docker redesign, spec §27 — no new task/AC counts): `deploy/docker/Dockerfile.go` ships all `./cmd/...` daemons in `/app/bin` and `Dockerfile.frontend` the Vite UI; `docker-compose.app.yml` (same `exc-dev` project as infra compose) runs the full set — `watchdogd` + `frontend` added 2026-10-02 — with §19.13.2 stage ordering, `restart: unless-stopped` + `/health*` checks replacing supervisord, `EXC_APP_MODE=docker` driven by `deploy/scripts/dev_stack.sh`
+- [x] Docker alternative (2026-10-02, prod docker redesign, spec §27 — no new task/AC counts): `deploy/docker/Dockerfile.go` ships all `./cmd/...` daemons in `/app/bin` and `Dockerfile.frontend` the Vite UI; `docker-compose.app.yml` (same `exc-dev` project as infra compose) runs the full set — `watchdogd` + `frontend` added 2026-10-02 — with §19.13.2 stage ordering, `restart: "no"` + `/health*` checks replacing supervisord (restart amended 2026-11-09: `unless-stopped` → `"no"` — manual start/stop, supersedes prior auto-restart), `EXC_APP_MODE=docker` driven by `deploy/scripts/dev_stack.sh`
 
 ---
 
