@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"time"
 
+	"exchange/internal/admin"
 	"exchange/internal/auth"
 	"exchange/internal/gateway"
 )
@@ -142,6 +143,6 @@ func AccountChangePassword(svc *auth.AuthnService) http.HandlerFunc {
 // the Task 5.3.16 implementation, already bound to claims.AccountID.
 // Callers mount create under auth.RequireTwoFactor() (spec §12.2: key
 // creation is a sensitive op); list/revoke need only authUser.
-func AccountAPIKeys(ks *auth.KeyStore) (create, list, revoke http.HandlerFunc) {
-	return DeveloperAPIKeys(ks)
+func AccountAPIKeys(ks *auth.KeyStore, rolesFor admin.AdminRoleResolver) (create, list, revoke http.HandlerFunc) {
+	return DeveloperAPIKeys(ks, rolesFor)
 }

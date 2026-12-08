@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"exchange/internal/db"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	excerrors "exchange/pkg/errors"
@@ -269,29 +271,26 @@ func (s *BankAccountService) Register(ctx context.Context, accountID int64,
 			"beneficiary registration requires KYC tier T1 or higher")
 	}
 
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "beneficiary tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	b := &BankAccount{
-		AccountID:       accountID,
-		Currency:        in.Currency,
-		IBAN:            in.IBAN,
-		AccountNumber:   in.AccountNumber,
-		SwiftBIC:        in.SwiftBIC,
-		BICRouting:      in.BICRouting,
-		BankName:        in.BankName,
-		BeneficiaryName: in.BeneficiaryName,
-		Rail:            in.Rail,
-		Status:          BankAcctPending,
-	}
-	out, err := s.store.InsertBankAccount(ctx, tx, b)
+	var out *BankAccount
+	err = db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		b := &BankAccount{
+			AccountID:       accountID,
+			Currency:        in.Currency,
+			IBAN:            in.IBAN,
+			AccountNumber:   in.AccountNumber,
+			SwiftBIC:        in.SwiftBIC,
+			BICRouting:      in.BICRouting,
+			BankName:        in.BankName,
+			BeneficiaryName: in.BeneficiaryName,
+			Rail:            in.Rail,
+			Status:          BankAcctPending,
+		}
+		var ierr error
+		out, ierr = s.store.InsertBankAccount(ctx, tx, b)
+		return ierr
+	})
 	if err != nil {
 		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "beneficiary commit", err)
 	}
 	return out, nil
 }
@@ -382,47 +381,46 @@ func (s *BankAccountService) Verify(ctx context.Context, adminID, approverID int
 		return nil, err
 	}
 
-	tx, err := s.store.BeginTx(ctx)
+	var row *BankAccount
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		var ierr error
+		row, ierr = s.store.BankAccountForUpdate(ctx, tx, id)
+		if ierr != nil {
+			return ierr
+		}
+		if row == nil {
+			return errf("NOT_FOUND", "beneficiary %d not found", id)
+		}
+		if row.Status != BankAcctPending {
+			return errf("INVALID_REQUEST",
+				"beneficiary %d is %s — only PENDING_VERIFICATION rows verify", id, row.Status)
+		}
+		now := s.clock().UTC()
+		unlock := now.Add(BeneficiaryHoldWindow)
+		before := fmt.Sprintf(`{"status":%q}`, row.Status)
+		after := fmt.Sprintf(`{"status":%q,"verified_by":%d,"approved_by":%d,`+
+			`"method":%q,"verified_at":%q,"unlocked_at":%q}`,
+			BankAcctVerified, adminID, approverID, m,
+			now.Format(time.RFC3339Nano), unlock.Format(time.RFC3339Nano))
+		if ierr := s.store.SetBankAccountStatus(ctx, tx, id, BankAcctVerified,
+			&adminID, &m, nil, &now, &unlock); ierr != nil {
+			return ierr
+		}
+		if ierr := s.store.AdminAuditTx(ctx, tx, adminID,
+			"funding.beneficiary.verify", "bank_account", id,
+			[]byte(before), []byte(after), ip); ierr != nil {
+			return ierr
+		}
+		row.Status = BankAcctVerified
+		row.VerifiedAt = &now
+		row.VerifiedBy = &adminID
+		row.VerificationMethod = &m
+		row.UnlockedAt = &unlock
+		return nil
+	})
 	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "verify tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	row, err := s.store.BankAccountForUpdate(ctx, tx, id)
-	if err != nil {
 		return nil, err
 	}
-	if row == nil {
-		return nil, errf("NOT_FOUND", "beneficiary %d not found", id)
-	}
-	if row.Status != BankAcctPending {
-		return nil, errf("INVALID_REQUEST",
-			"beneficiary %d is %s — only PENDING_VERIFICATION rows verify", id, row.Status)
-	}
-	now := s.clock().UTC()
-	unlock := now.Add(BeneficiaryHoldWindow)
-	before := fmt.Sprintf(`{"status":%q}`, row.Status)
-	after := fmt.Sprintf(`{"status":%q,"verified_by":%d,"approved_by":%d,`+
-		`"method":%q,"verified_at":%q,"unlocked_at":%q}`,
-		BankAcctVerified, adminID, approverID, m,
-		now.Format(time.RFC3339Nano), unlock.Format(time.RFC3339Nano))
-	if err := s.store.SetBankAccountStatus(ctx, tx, id, BankAcctVerified,
-		&adminID, &m, nil, &now, &unlock); err != nil {
-		return nil, err
-	}
-	if err := s.store.AdminAuditTx(ctx, tx, adminID,
-		"funding.beneficiary.verify", "bank_account", id,
-		[]byte(before), []byte(after), ip); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "verify commit", err)
-	}
-	row.Status = BankAcctVerified
-	row.VerifiedAt = &now
-	row.VerifiedBy = &adminID
-	row.VerificationMethod = &m
-	row.UnlockedAt = &unlock
 	return row, nil
 }
 
@@ -441,39 +439,39 @@ func (s *BankAccountService) Reject(ctx context.Context, adminID, id int64,
 	if err := s.requireVerifyRole(ctx, adminID); err != nil {
 		return nil, err
 	}
-	tx, err := s.store.BeginTx(ctx)
+	var row *BankAccount
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		var ierr error
+		row, ierr = s.store.BankAccountForUpdate(ctx, tx, id)
+		if ierr != nil {
+			return ierr
+		}
+		if row == nil {
+			return errf("NOT_FOUND", "beneficiary %d not found", id)
+		}
+		if row.Status != BankAcctPending {
+			return errf("INVALID_REQUEST",
+				"beneficiary %d is %s — only PENDING_VERIFICATION rows reject", id, row.Status)
+		}
+		before := fmt.Sprintf(`{"status":%q}`, row.Status)
+		after := fmt.Sprintf(`{"status":%q,"rejected_by":%d,"reason":%q}`,
+			BankAcctRejected, adminID, reason)
+		if ierr := s.store.SetBankAccountStatus(ctx, tx, id, BankAcctRejected,
+			&adminID, nil, &reason, nil, nil); ierr != nil {
+			return ierr
+		}
+		if ierr := s.store.AdminAuditTx(ctx, tx, adminID,
+			"funding.beneficiary.reject", "bank_account", id,
+			[]byte(before), []byte(after), ip); ierr != nil {
+			return ierr
+		}
+		row.Status = BankAcctRejected
+		row.RejectionReason = &reason
+		return nil
+	})
 	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "reject tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	row, err := s.store.BankAccountForUpdate(ctx, tx, id)
-	if err != nil {
 		return nil, err
 	}
-	if row == nil {
-		return nil, errf("NOT_FOUND", "beneficiary %d not found", id)
-	}
-	if row.Status != BankAcctPending {
-		return nil, errf("INVALID_REQUEST",
-			"beneficiary %d is %s — only PENDING_VERIFICATION rows reject", id, row.Status)
-	}
-	before := fmt.Sprintf(`{"status":%q}`, row.Status)
-	after := fmt.Sprintf(`{"status":%q,"rejected_by":%d,"reason":%q}`,
-		BankAcctRejected, adminID, reason)
-	if err := s.store.SetBankAccountStatus(ctx, tx, id, BankAcctRejected,
-		&adminID, nil, &reason, nil, nil); err != nil {
-		return nil, err
-	}
-	if err := s.store.AdminAuditTx(ctx, tx, adminID,
-		"funding.beneficiary.reject", "bank_account", id,
-		[]byte(before), []byte(after), ip); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "reject commit", err)
-	}
-	row.Status = BankAcctRejected
-	row.RejectionReason = &reason
 	return row, nil
 }
 

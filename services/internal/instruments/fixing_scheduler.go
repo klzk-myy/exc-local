@@ -12,7 +12,7 @@
 //	instrument:fixing:{symbol} = "FIXING:{benchmark}:{rate}:{unix_ns}"
 //
 // and queues the instrument's resting FIXING orders (whose
-// orders_derivative_params.fixing_benchmark matches) for execution at
+// orders.fixing_benchmark matches) for execution at
 // rate ± the order's agreed spread — the execution leg rides the
 // engine-side FIXING order machinery (Task 16.3.9); this package owns
 // the schedule, the rate publication and the durable record.
@@ -76,10 +76,10 @@ type FixingOrderLister interface {
 
 // PgFixingOrders reads orders.fixing_benchmark (migration 038 — the
 // canonical spec §6.4 order vocabulary WM_R_4PM/ECB_1415/TOKYO_0955)
-// with the scheduler vocabulary translated at the seam. The legacy
-// orders_derivative_params.fixing_benchmark (migration 039) path is
-// UNIONed for rows written before 038 landed — deduped, never double-
-// counted.
+// with the scheduler vocabulary translated at the seam. Derivative
+// params persist as orders columns (migration 039; there is no
+// orders_derivative_params table) so the single orders-row scan covers
+// every FIXING order ever written.
 type PgFixingOrders struct{ pool *pgxpool.Pool }
 
 // NewPgFixingOrders wires the lister.
@@ -112,18 +112,11 @@ func (l *PgFixingOrders) FixingOrderIDs(ctx context.Context, instrumentID int64,
 		canonical = benchmark // unknown vocabulary — still match literally
 	}
 	rows, err := l.pool.Query(ctx, `
-		SELECT id FROM (
-		    SELECT o.id FROM orders o
-		     WHERE o.instrument_id=$1 AND o.order_type='FIXING'
-		       AND o.fixing_benchmark=$2
-		       AND o.status IN ('PENDING','RESERVED','ACTIVE','PARTIALLY_FILLED')
-		    UNION
-		    SELECT o.id FROM orders o
-		      JOIN orders_derivative_params d ON d.order_id = o.id
-		     WHERE o.instrument_id=$1 AND o.order_type='FIXING'
-		       AND d.fixing_benchmark=$3
-		       AND o.status IN ('PENDING','RESERVED','ACTIVE','PARTIALLY_FILLED')
-		) q ORDER BY id`, instrumentID, canonical, benchmark)
+		SELECT o.id FROM orders o
+		 WHERE o.instrument_id=$1 AND o.order_type='FIXING'
+		   AND o.fixing_benchmark IN ($2, $3)
+		   AND o.status IN ('PENDING','RESERVED','ACTIVE','PARTIALLY_FILLED')
+		 ORDER BY o.id`, instrumentID, canonical, benchmark)
 	if err != nil {
 		return nil, err
 	}

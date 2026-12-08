@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"exchange/internal/db"
 	"exchange/internal/ledger"
 	"exchange/pkg/decimal"
 )
@@ -39,180 +40,178 @@ type crossResult struct {
 // filled_qty persists the truth.
 func (s *FixingService) executeCross(ctx context.Context, f *fixingRow,
 	buyID, sellID int64) (res crossResult, _ error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return res, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	buy, err := s.lockOrder(ctx, tx, buyID)
-	if err != nil {
-		return res, err
-	}
-	sell, err := s.lockOrder(ctx, tx, sellID)
-	if err != nil {
-		return res, err
-	}
 	var events []ledger.BalanceEvent
-	if buy == nil || sell == nil ||
-		!fixingOpen(buy.Status) || !fixingOpen(sell.Status) {
-		// Racing cancel/reject committed first — nothing to do.
-		res.BuyDone = buy == nil || !fixingOpen(buy.Status)
-		res.SellDone = sell == nil || !fixingOpen(sell.Status)
-		return res, nil
-	}
+	// events is reassigned per attempt and rebuilt from scratch each
+	// retry — after InSerializableTx1 returns it holds the committed
+	// attempt's set, which dispatches exactly once below.
+	res, err := db.InSerializableTx1(ctx, s.pool, func(tx pgx.Tx) (crossResult, error) {
+		var cerr error
+		res = crossResult{}
+		events = nil
 
-	q := buy.remaining()
-	if sr := sell.remaining(); sr.LessThan(q) {
-		q = sr
-	}
-	if !q.IsPositive() {
-		res.BuyDone, res.SellDone = true, true
-		return res, nil
-	}
-	qa := q.Mul(f.Rate).Round(8)
+		buy, cerr := s.lockOrder(ctx, tx, buyID)
+		if cerr != nil {
+			return res, cerr
+		}
+		sell, cerr := s.lockOrder(ctx, tx, sellID)
+		if cerr != nil {
+			return res, cerr
+		}
+		if buy == nil || sell == nil ||
+			!fixingOpen(buy.Status) || !fixingOpen(sell.Status) {
+			// Racing cancel/reject committed first — nothing to do.
+			res.BuyDone = buy == nil || !fixingOpen(buy.Status)
+			res.SellDone = sell == nil || !fixingOpen(sell.Status)
+			return res, nil
+		}
 
-	bres, err := reservationOf(buy.AlgoParams)
-	if err != nil {
-		return res, err
-	}
-	sres, err := reservationOf(sell.AlgoParams)
-	if err != nil {
-		return res, err
-	}
+		q := buy.remaining()
+		if sr := sell.remaining(); sr.LessThan(q) {
+			q = sr
+		}
+		if !q.IsPositive() {
+			res.BuyDone, res.SellDone = true, true
+			return res, nil
+		}
+		qa := q.Mul(f.Rate).Round(8)
 
-	// Shortfall handling — honest, never fabricated: an order whose
-	// reservation cannot cover its fix-time obligation is rejected and
-	// its lock released; the counterparty rolls to the next order in
-	// the queue.
-	if sres == nil || sres.remaining().LessThan(q) {
-		evs, err := s.rejectShortfall(ctx, tx, f, sell, sres, "base reservation exhausted")
+		bres, err := reservationOf(buy.AlgoParams)
 		if err != nil {
 			return res, err
 		}
-		events = append(events, evs...)
-		res.SellDone = true
-		if err := tx.Commit(ctx); err != nil {
-			return res, err
-		}
-		s.dispatch(events)
-		return res, nil
-	}
-	if bres == nil || bres.remaining().LessThan(qa) {
-		evs, err := s.rejectShortfall(ctx, tx, f, buy, bres,
-			"quote reservation below fix-time obligation")
+		sres, err := reservationOf(sell.AlgoParams)
 		if err != nil {
 			return res, err
 		}
-		events = append(events, evs...)
-		res.BuyDone = true
-		if err := tx.Commit(ctx); err != nil {
+
+		// Shortfall handling — honest, never fabricated: an order whose
+		// reservation cannot cover its fix-time obligation is rejected and
+		// its lock released; the counterparty rolls to the next order in
+		// the queue.
+		if sres == nil || sres.remaining().LessThan(q) {
+			evs, err := s.rejectShortfall(ctx, tx, f, sell, sres, "base reservation exhausted")
+			if err != nil {
+				return res, err
+			}
+			events = append(events, evs...)
+			res.SellDone = true
+			return res, nil
+		}
+		if bres == nil || bres.remaining().LessThan(qa) {
+			evs, err := s.rejectShortfall(ctx, tx, f, buy, bres,
+				"quote reservation below fix-time obligation")
+			if err != nil {
+				return res, err
+			}
+			events = append(events, evs...)
+			res.BuyDone = true
+			return res, nil
+		}
+
+		base, quote, err := instrumentCurrencies(ctx, tx, buy.InstrumentID)
+		if err != nil {
 			return res, err
 		}
-		s.dispatch(events)
+
+		// Settlement journal — consumed locked flows out of
+		// 2160_CLEARING_TRANSIT; value received lands on
+		// 2010_CUSTOMER_LIABILITY (same convention as the rolling-margin
+		// fill journal).
+		j := ledger.Journal{
+			EntryType:      ledger.EntryTradeFill,
+			ReferenceID:    f.ID,
+			Description:    truncate255(fmt.Sprintf("FIXING %s cross %d<->%d at %s", f.Benchmark, buyID, sellID, f.Rate)),
+			PostedBy:       "algo-fixing",
+			IdempotencyKey: fmt.Sprintf("fixing-fill:%d:%d-%d", f.ID, buyID, sellID),
+			Lines: []ledger.Line{
+				ledger.DebitLine(ledger.ClearingTransit(quote), quote, qa,
+					"buy-side reservation consumed at fix"),
+				ledger.CreditLine(ledger.CustomerLiability(quote), quote, qa,
+					"sell-side quote proceeds at fix"),
+				ledger.DebitLine(ledger.ClearingTransit(base), base, q,
+					"sell-side reservation consumed at fix"),
+				ledger.CreditLine(ledger.CustomerLiability(base), base, q,
+					"buy-side base received at fix"),
+			},
+			Effects: []ledger.AccountEffect{
+				{AccountID: buy.AccountID, Currency: quote,
+					LockedDelta: qa.Neg()},
+				{AccountID: buy.AccountID, Currency: base,
+					AvailableDelta: q},
+				{AccountID: sell.AccountID, Currency: base,
+					LockedDelta: q.Neg()},
+				{AccountID: sell.AccountID, Currency: quote,
+					AvailableDelta: qa},
+			},
+		}
+		jr, err := s.txPost.PostJournal(ctx, tx, j)
+		if err != nil {
+			return res, err
+		}
+		events = append(events, jr.Events...)
+
+		// Read-model updates — same shapes as orders.ApplyFill, plus the
+		// reservation consumed counter.
+		newBuyFilled := buy.FilledQty.Add(q)
+		newSellFilled := sell.FilledQty.Add(q)
+		buyFilled := newBuyFilled.Cmp(buy.Quantity) >= 0
+		sellFilled := newSellFilled.Cmp(sell.Quantity) >= 0
+		if err := s.applyFixFill(ctx, tx, buy.ID, q, f.Rate, buyFilled,
+			&fixingReservation{Currency: bres.Currency, Amount: bres.Amount,
+				Consumed: bres.consumed().Add(qa).Round(8).String()}); err != nil {
+			return res, err
+		}
+		if err := s.applyFixFill(ctx, tx, sell.ID, q, f.Rate, sellFilled,
+			&fixingReservation{Currency: sres.Currency, Amount: sres.Amount,
+				Consumed: sres.consumed().Add(q).Round(8).String()}); err != nil {
+			return res, err
+		}
+
+		// Terminal orders release whatever reservation remains — the lock's
+		// job is done.
+		if buyFilled {
+			rem := bres.amount().Sub(bres.consumed().Add(qa).Round(8))
+			if rem.IsPositive() {
+				jr, err := s.txPost.PostJournal(ctx, tx, releaseJournal(
+					buy.ID, buy.AccountID, bres.Currency, rem,
+					fmt.Sprintf("fixing-release:%d:fix%d", buy.ID, f.ID),
+					fmt.Sprintf("FIXING order %d terminal release %.8s %s", buy.ID, rem, bres.Currency)))
+				if err != nil {
+					return res, err
+				}
+				events = append(events, jr.Events...)
+			}
+		}
+		if sellFilled {
+			rem := sres.amount().Sub(sres.consumed().Add(q).Round(8))
+			if rem.IsPositive() {
+				jr, err := s.txPost.PostJournal(ctx, tx, releaseJournal(
+					sell.ID, sell.AccountID, sres.Currency, rem,
+					fmt.Sprintf("fixing-release:%d:fix%d", sell.ID, f.ID),
+					fmt.Sprintf("FIXING order %d terminal release %.8s %s", sell.ID, rem, sres.Currency)))
+				if err != nil {
+					return res, err
+				}
+				events = append(events, jr.Events...)
+			}
+		}
+
+		if err := s.insertFixingTrade(ctx, tx, f, buy, sell, q, base, quote); err != nil {
+			return res, err
+		}
+		if err := s.insertFixAudits(ctx, tx, f, buy, sell, q, qa, quote); err != nil {
+			return res, err
+		}
+		res.Qty = q
+		res.BuyDone, res.SellDone = buyFilled, sellFilled
 		return res, nil
-	}
-
-	base, quote, err := instrumentCurrencies(ctx, tx, buy.InstrumentID)
+	})
 	if err != nil {
 		return res, err
 	}
-
-	// Settlement journal — consumed locked flows out of
-	// 2160_CLEARING_TRANSIT; value received lands on
-	// 2010_CUSTOMER_LIABILITY (same convention as the rolling-margin
-	// fill journal).
-	j := ledger.Journal{
-		EntryType:      ledger.EntryTradeFill,
-		ReferenceID:    f.ID,
-		Description:    truncate255(fmt.Sprintf("FIXING %s cross %d<->%d at %s", f.Benchmark, buyID, sellID, f.Rate)),
-		PostedBy:       "algo-fixing",
-		IdempotencyKey: fmt.Sprintf("fixing-fill:%d:%d-%d", f.ID, buyID, sellID),
-		Lines: []ledger.Line{
-			ledger.DebitLine(ledger.ClearingTransit(quote), quote, qa,
-				"buy-side reservation consumed at fix"),
-			ledger.CreditLine(ledger.CustomerLiability(quote), quote, qa,
-				"sell-side quote proceeds at fix"),
-			ledger.DebitLine(ledger.ClearingTransit(base), base, q,
-				"sell-side reservation consumed at fix"),
-			ledger.CreditLine(ledger.CustomerLiability(base), base, q,
-				"buy-side base received at fix"),
-		},
-		Effects: []ledger.AccountEffect{
-			{AccountID: buy.AccountID, Currency: quote,
-				LockedDelta: qa.Neg()},
-			{AccountID: buy.AccountID, Currency: base,
-				AvailableDelta: q},
-			{AccountID: sell.AccountID, Currency: base,
-				LockedDelta: q.Neg()},
-			{AccountID: sell.AccountID, Currency: quote,
-				AvailableDelta: qa},
-		},
+	if events != nil {
+		s.dispatch(events)
 	}
-	jr, err := s.txPost.PostJournal(ctx, tx, j)
-	if err != nil {
-		return res, err
-	}
-	events = append(events, jr.Events...)
-
-	// Read-model updates — same shapes as orders.ApplyFill, plus the
-	// reservation consumed counter.
-	newBuyFilled := buy.FilledQty.Add(q)
-	newSellFilled := sell.FilledQty.Add(q)
-	buyFilled := newBuyFilled.Cmp(buy.Quantity) >= 0
-	sellFilled := newSellFilled.Cmp(sell.Quantity) >= 0
-	if err := s.applyFixFill(ctx, tx, buy.ID, q, f.Rate, buyFilled,
-		&fixingReservation{Currency: bres.Currency, Amount: bres.Amount,
-			Consumed: bres.consumed().Add(qa).Round(8).String()}); err != nil {
-		return res, err
-	}
-	if err := s.applyFixFill(ctx, tx, sell.ID, q, f.Rate, sellFilled,
-		&fixingReservation{Currency: sres.Currency, Amount: sres.Amount,
-			Consumed: sres.consumed().Add(q).Round(8).String()}); err != nil {
-		return res, err
-	}
-
-	// Terminal orders release whatever reservation remains — the lock's
-	// job is done.
-	if buyFilled {
-		rem := bres.amount().Sub(bres.consumed().Add(qa).Round(8))
-		if rem.IsPositive() {
-			jr, err := s.txPost.PostJournal(ctx, tx, releaseJournal(
-				buy.ID, buy.AccountID, bres.Currency, rem,
-				fmt.Sprintf("fixing-release:%d:fix%d", buy.ID, f.ID),
-				fmt.Sprintf("FIXING order %d terminal release %.8s %s", buy.ID, rem, bres.Currency)))
-			if err != nil {
-				return res, err
-			}
-			events = append(events, jr.Events...)
-		}
-	}
-	if sellFilled {
-		rem := sres.amount().Sub(sres.consumed().Add(q).Round(8))
-		if rem.IsPositive() {
-			jr, err := s.txPost.PostJournal(ctx, tx, releaseJournal(
-				sell.ID, sell.AccountID, sres.Currency, rem,
-				fmt.Sprintf("fixing-release:%d:fix%d", sell.ID, f.ID),
-				fmt.Sprintf("FIXING order %d terminal release %.8s %s", sell.ID, rem, sres.Currency)))
-			if err != nil {
-				return res, err
-			}
-			events = append(events, jr.Events...)
-		}
-	}
-
-	if err := s.insertFixingTrade(ctx, tx, f, buy, sell, q, base, quote); err != nil {
-		return res, err
-	}
-	if err := s.insertFixAudits(ctx, tx, f, buy, sell, q, qa, quote); err != nil {
-		return res, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return res, fmt.Errorf("fixing cross commit: %w", err)
-	}
-	res.Qty = q
-	res.BuyDone, res.SellDone = buyFilled, sellFilled
-	s.dispatch(events)
 	return res, nil
 }
 

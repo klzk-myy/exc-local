@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"exchange/internal/accounts"
+	"exchange/internal/db"
 )
 
 // ChargebackService wires the dispute lifecycle to the store + freezer.
@@ -156,31 +157,28 @@ func (s *ChargebackService) Create(ctx context.Context, adminID int64,
 		OpenedBy:             adminID,
 	}
 
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "chargeback tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	evCount := 0
+	err = db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		ins, ierr := s.store.InsertChargeback(ctx, tx, cb)
+		if ierr != nil {
+			return ierr
+		}
+		cb = *ins
 
-	ins, err := s.store.InsertChargeback(ctx, tx, cb)
+		// Automated evidence collection (DoD: trade records, communications,
+		// timestamps). Every row carries a sha256 payload digest.
+		if evCount, ierr = s.collectEvidence(ctx, tx, &cb, fundingSnap, &adminID); ierr != nil {
+			return ierr
+		}
+		if ierr := s.store.UpdateChargebackStatus(ctx, tx, cb.ID,
+			"EVIDENCE_COLLECTED", nil, nil, nil); ierr != nil {
+			return ierr
+		}
+		cb.Status = "EVIDENCE_COLLECTED"
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	cb = *ins
-
-	// Automated evidence collection (DoD: trade records, communications,
-	// timestamps). Every row carries a sha256 payload digest.
-	evCount, err := s.collectEvidence(ctx, tx, &cb, fundingSnap, &adminID)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.store.UpdateChargebackStatus(ctx, tx, cb.ID,
-		"EVIDENCE_COLLECTED", nil, nil, nil); err != nil {
-		return nil, err
-	}
-	cb.Status = "EVIDENCE_COLLECTED"
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "chargeback commit", err)
 	}
 
 	after, _ := json.Marshal(map[string]any{
@@ -301,36 +299,37 @@ func (s *ChargebackService) List(ctx context.Context, f ChargebackFilter) ([]Cha
 // non-empty evidence bundle (fail closed — a bare dispute never reaches
 // the processor).
 func (s *ChargebackService) Submit(ctx context.Context, adminID int64, id int64, clientIP string) (*ChargebackRow, error) {
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "submit tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	cb, err := s.store.ChargebackForUpdate(ctx, tx, id)
+	var (
+		cb    *ChargebackRow
+		count int
+	)
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		var ierr error
+		cb, ierr = s.store.ChargebackForUpdate(ctx, tx, id)
+		if ierr != nil {
+			return ierr
+		}
+		if cb.Status != "EVIDENCE_COLLECTED" {
+			return errf("INVALID_LIFECYCLE_TRANSITION",
+				"chargeback %d is %s — only EVIDENCE_COLLECTED disputes submit", id, cb.Status)
+		}
+		if count, ierr = s.store.EvidenceCount(ctx, tx, id); ierr != nil {
+			return ierr
+		}
+		if count == 0 {
+			return errf("INVALID_REQUEST",
+				"chargeback %d has no evidence — collect evidence before submitting", id)
+		}
+		now := s.clock().UTC()
+		if ierr := s.store.UpdateChargebackStatus(ctx, tx, id, "SUBMITTED", &now, nil, nil); ierr != nil {
+			return ierr
+		}
+		cb.Status = "SUBMITTED"
+		cb.SubmittedAt = &now
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	if cb.Status != "EVIDENCE_COLLECTED" {
-		return nil, errf("INVALID_LIFECYCLE_TRANSITION",
-			"chargeback %d is %s — only EVIDENCE_COLLECTED disputes submit", id, cb.Status)
-	}
-	count, err := s.store.EvidenceCount(ctx, tx, id)
-	if err != nil {
-		return nil, err
-	}
-	if count == 0 {
-		return nil, errf("INVALID_REQUEST",
-			"chargeback %d has no evidence — collect evidence before submitting", id)
-	}
-	now := s.clock().UTC()
-	if err := s.store.UpdateChargebackStatus(ctx, tx, id, "SUBMITTED", &now, nil, nil); err != nil {
-		return nil, err
-	}
-	cb.Status = "SUBMITTED"
-	cb.SubmittedAt = &now
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "submit commit", err)
 	}
 	s.audit(ctx, adminID, "chargeback.submit", id, clientIP,
 		map[string]any{"status": "SUBMITTED", "evidence_rows": count})
@@ -350,32 +349,31 @@ func (s *ChargebackService) Resolve(ctx context.Context, adminID int64, id int64
 		return nil, errCode("INVALID_REQUEST", "outcome must be WON or LOST")
 	}
 
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "resolve tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	cb, err := s.store.ChargebackForUpdate(ctx, tx, id)
+	var cb *ChargebackRow
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		var ierr error
+		cb, ierr = s.store.ChargebackForUpdate(ctx, tx, id)
+		if ierr != nil {
+			return ierr
+		}
+		if cb.Status != "SUBMITTED" {
+			return errf("INVALID_LIFECYCLE_TRANSITION",
+				"chargeback %d is %s — only SUBMITTED disputes resolve", id, cb.Status)
+		}
+		now := s.clock().UTC()
+		var notePtr *string
+		if note != "" {
+			notePtr = &note
+		}
+		if ierr := s.store.UpdateChargebackStatus(ctx, tx, id, status, nil, &now, notePtr); ierr != nil {
+			return ierr
+		}
+		cb.Status = status
+		cb.ResolvedAt = &now
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	if cb.Status != "SUBMITTED" {
-		return nil, errf("INVALID_LIFECYCLE_TRANSITION",
-			"chargeback %d is %s — only SUBMITTED disputes resolve", id, cb.Status)
-	}
-	now := s.clock().UTC()
-	var notePtr *string
-	if note != "" {
-		notePtr = &note
-	}
-	if err := s.store.UpdateChargebackStatus(ctx, tx, id, status, nil, &now, notePtr); err != nil {
-		return nil, err
-	}
-	cb.Status = status
-	cb.ResolvedAt = &now
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "resolve commit", err)
 	}
 	s.audit(ctx, adminID, "chargeback.resolve", id, clientIP,
 		map[string]any{"status": status, "note": note})

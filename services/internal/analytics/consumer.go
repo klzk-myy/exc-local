@@ -52,6 +52,12 @@ type ConsumerOptions struct {
 	// OrderNew state themselves (this consumer never emits a guessed
 	// side).
 	OnTradeFill func(symbol string, tradeID, seq uint64, priceE8, qtyE8 int64, ts time.Time)
+	// Resolver, when set, is the durable order_id -> (account, instrument)
+	// fallback consulted on an orderIndex miss — OrderNew and TradeFill
+	// ride different streams with no cross-stream ordering guarantee,
+	// and the index is memory-only (eviction, daemon restart). Nil
+	// disables it (pure tick-path deployments without OLTP).
+	Resolver OrderResolver
 }
 
 // orderMeta is the OrderNew-fed enrichment record: fills carry only order
@@ -107,6 +113,27 @@ func (o *orderIndex) get(orderID uint64) (orderMeta, bool) {
 	defer o.mu.Unlock()
 	v, ok := o.m[orderID]
 	return v, ok
+}
+
+// lookupOrder resolves an order id to its enrichment meta: shared index
+// first, then the durable resolver (PG) on a miss. A resolver hit is
+// written back into the index so subsequent fills for the same order
+// stay memory-cheap. Resolver misses/errors return unresolved — the
+// fill row still inserts with 0s; enrichment is never guessed (§2.7).
+func (c *Consumer) lookupOrder(ctx context.Context, orderID uint64) (orderMeta, bool) {
+	if m, hit := c.idx.get(orderID); hit {
+		return m, true
+	}
+	if c.opts.Resolver == nil {
+		return orderMeta{}, false
+	}
+	acct, inst, ok := c.opts.Resolver.ResolveOrder(ctx, orderID)
+	if !ok {
+		return orderMeta{}, false
+	}
+	m := orderMeta{accountID: acct, instrumentID: inst}
+	c.idx.put(orderID, m)
+	return m, true
 }
 
 // dayCounters accumulates per-(symbol, day) order-event counters within
@@ -241,7 +268,7 @@ func (c *Consumer) process(ctx context.Context, stream string, msgs []jetstream.
 			// than dropping the row (fail-closed §2.7).
 			shard, symbol = 0, "UNKNOWN"
 		}
-		c.handleMsg(msg, shard, symbol, &tickRows, &tradeRows, bump)
+		c.handleMsg(ctx, msg, shard, symbol, &tickRows, &tradeRows, bump)
 	}
 
 	// '1d' counters-only delta rows: the volume projection itself is the
@@ -298,7 +325,7 @@ func (c *Consumer) nak(msgs []jetstream.Msg) {
 // recover degrades any such panic to "malformed" (counted, acked by the
 // batch) instead of crashing the consumer; redelivery can never fix a
 // poison frame. Same convention as internal/reporting's consumer.
-func (c *Consumer) handleMsg(msg jetstream.Msg, shard uint32, symbol string,
+func (c *Consumer) handleMsg(ctx context.Context, msg jetstream.Msg, shard uint32, symbol string,
 	tickRows, tradeRows *[][]any, bump func(string, time.Time) *dayCounters) {
 	defer func() {
 		if recover() != nil {
@@ -325,15 +352,16 @@ func (c *Consumer) handleMsg(msg jetstream.Msg, shard uint32, symbol string,
 			return
 		}
 		ts := time.Unix(0, int64(ev.Ts())).UTC()
-		// Enrich via the OrderNew-fed index: buy/sell order ids ->
-		// account ids + instrument id. 0 = unresolved (never guessed).
+		// Enrich via the OrderNew-fed index, falling back to the durable
+		// resolver on a miss: buy/sell order ids -> account ids +
+		// instrument id. 0 = unresolved (never guessed).
 		var instrumentID uint32
 		var makerAcct, takerAcct int64
-		if meta, hit := c.idx.get(tf.BuyOrderId()); hit {
+		if meta, hit := c.lookupOrder(ctx, tf.BuyOrderId()); hit {
 			makerAcct = int64(meta.accountID)
 			instrumentID = meta.instrumentID
 		}
-		if meta, hit := c.idx.get(tf.SellOrderId()); hit {
+		if meta, hit := c.lookupOrder(ctx, tf.SellOrderId()); hit {
 			takerAcct = int64(meta.accountID)
 			if instrumentID == 0 {
 				instrumentID = meta.instrumentID

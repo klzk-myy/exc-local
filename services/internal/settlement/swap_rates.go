@@ -392,7 +392,15 @@ func (s *PgSwapRateStore) UpsertSwapRates(ctx context.Context, rates []SwapRate)
 			DO UPDATE SET long_swap_points = EXCLUDED.long_swap_points,
 			              short_swap_points = EXCLUDED.short_swap_points,
 			              source = EXCLUDED.source,
-			              ingested_at = now()`,
+			              -- ingested_at is the publication-delay clock for
+			              -- tiered history: only a changed sheet version is
+			              -- new information — an identical re-pull keeps the
+			              -- original stamp instead of resetting the delay.
+			              ingested_at = CASE
+			                  WHEN swap_rates.long_swap_points IS DISTINCT FROM EXCLUDED.long_swap_points
+			                    OR swap_rates.short_swap_points IS DISTINCT FROM EXCLUDED.short_swap_points
+			                    OR swap_rates.source IS DISTINCT FROM EXCLUDED.source
+			                  THEN now() ELSE swap_rates.ingested_at END`,
 			r.InstrumentID, r.EffectiveDate, r.LongPoints.String(),
 			r.ShortPoints.String(), r.Source)
 		if err != nil {

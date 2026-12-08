@@ -220,6 +220,19 @@ func (l *fakeTransportLedger) Insert(_ context.Context, r *TransportRow) error {
 	r.ID = cp.ID
 	return nil
 }
+func (l *fakeTransportLedger) ReclaimParked(_ context.Context, r *TransportRow) (bool, error) {
+	for _, row := range l.rows {
+		if row.ID == r.ID {
+			if row.ErrorCode != "ENDPOINT_UNCONFIGURED" {
+				return false, nil
+			}
+			row.AckStatus, row.ErrorCode, row.ErrorDetail = TkPending, "", ""
+			row.NextAttemptAt = nil
+			return true, nil
+		}
+	}
+	return false, fmt.Errorf("transport %d not found", r.ID)
+}
 func (l *fakeTransportLedger) LatestFor(_ context.Context, subID int64) (*TransportRow, error) {
 	var best *TransportRow
 	for _, r := range l.rows {
@@ -409,6 +422,38 @@ func TestDispatcher_UnconfiguredEndpoint_FailClosed(t *testing.T) {
 	}
 	if fails != 1 {
 		t.Fatalf("endpoint defect ledgered %d times for artifact", fails)
+	}
+}
+
+func TestDispatcher_ParkedRowReclaimedWhenClientAppears(t *testing.T) {
+	svc, fs, led, arm, _ := newDispatcherTest(t)
+	d := &SubmissionDispatcher{Svc: svc, Ledger: led,
+		Clients: map[reporting.Destination]VendorClient{}}
+	if _, err := d.DispatchOnce(context.Background(), 10); err != nil {
+		t.Fatal(err)
+	}
+	// Endpoint comes online — the parked row must be reclaimed as the
+	// wire attempt, not shadow the artifact behind the unique key.
+	d.Clients[reporting.DestinationARM] = &MockVendorClient{Dest: reporting.DestinationARM}
+	if _, err := d.DispatchOnce(context.Background(), 10); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	for _, r := range led.rows {
+		if r.ReportSubmissionID == arm.ReportSubmissionID {
+			rows++
+		}
+	}
+	if rows != 1 {
+		t.Fatalf("reclaim must reuse the parked row — %d rows", rows)
+	}
+	row, _ := led.LatestFor(context.Background(), arm.ReportSubmissionID)
+	if row.AckStatus != TkAcked {
+		t.Fatalf("reclaimed row: %+v", row)
+	}
+	sub, _ := fs.SubmissionByID(context.Background(), arm.ReportSubmissionID)
+	if sub.Status != reporting.SubAcked {
+		t.Fatalf("artifact not dispatched after reclaim: %s", sub.Status)
 	}
 }
 

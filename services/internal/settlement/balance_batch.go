@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"exchange/internal/db"
 	"exchange/internal/ledger"
 	"exchange/pkg/decimal"
 	excerrors "exchange/pkg/errors"
@@ -29,20 +30,12 @@ type setBasedStore interface {
 	InTxPgx(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error
 }
 
-// InTxPgx runs fn inside a pool SERIALIZABLE tx exposing the raw pgx.Tx.
+// InTxPgx runs fn inside a pool SERIALIZABLE tx exposing the raw pgx.Tx,
+// retrying the whole transaction on retryable conflicts (spec §5.40).
 func (s pgxBalanceStore) InTxPgx(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return fmt.Errorf("balance tx begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(ctx, tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("balance tx commit: %w", err)
-	}
-	return nil
+	return db.InSerializableTx(ctx, s.pool, func(tx pgx.Tx) error {
+		return fn(ctx, tx)
+	})
 }
 
 // commitBatchSetDispatch is the set-based sibling of commitBatch: all

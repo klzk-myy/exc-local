@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 
+	"exchange/internal/oracle/rates"
 	"exchange/pkg/decimal"
 )
 
@@ -38,6 +40,39 @@ func OracleIndexTsKey(sym string) string {
 func StalenessKey(sym string) string { return "oracle:staleness:" + sym }
 func HealthKey(sym string) string    { return "oracle:health:" + sym }
 
+// FxRateKey is the USD-leg conversion key the funding/VIP converters
+// read — fx:rate:{CCY}USD carries the USD value of one {CCY}.
+func FxRateKey(ccy string) string { return "fx:rate:" + ccy + "USD" }
+
+// splitSymbol parses the canonical BASE/QUOTE wire form; anything else
+// is not a currency pair and reports ok=false.
+func splitSymbol(sym string) (base, quote string, ok bool) {
+	i := strings.IndexByte(sym, '/')
+	if i <= 0 || i >= len(sym)-1 {
+		return "", "", false
+	}
+	return sym[:i], sym[i+1:], true
+}
+
+// tomNext derives the pair's T/N point set from the two currencies'
+// live curves — ok=false when either curve is missing or past its
+// staleness gate (SwapPointFor then reports stale honestly).
+func (p *RedisPublisher) tomNext(ctx context.Context, r MarkResult) (rates.SwapPoint, bool) {
+	base, quote, ok := splitSymbol(r.Symbol)
+	if !ok {
+		return rates.SwapPoint{}, false
+	}
+	bc, err := p.Rates.GetCurve(ctx, base)
+	if err != nil {
+		return rates.SwapPoint{}, false
+	}
+	qc, err := p.Rates.GetCurve(ctx, quote)
+	if err != nil {
+		return rates.SwapPoint{}, false
+	}
+	return rates.DeriveTomNext(r.Symbol, r.Mark, bc, qc, r.At), true
+}
+
 // HealthSummaryKey carries the service-level JSON health document.
 const HealthSummaryKey = "oracle:health"
 
@@ -56,6 +91,14 @@ type RedisPublisher struct {
 	// oracle_ticks_history in production (Task 19.5.3.1 health/
 	// divergence forensics), LogTickSink in dev.
 	Ticks TickSink
+
+	// Rates, when wired, derives T/N swap points from the two
+	// currencies' live curves on every mark round and publishes
+	// fwd_points:{pair} (Task 19.5.3.5 — the "derived rate-differential
+	// fallback" contributor). Missing or stale curves skip the leg —
+	// consumers fail closed on the staleness gate rather than read a
+	// fabricated point.
+	Rates *rates.Store
 }
 
 // AeronSink is the minimal publication seam — implemented by
@@ -94,12 +137,37 @@ func (p *RedisPublisher) PublishMark(ctx context.Context, r MarkResult) error {
 		pipe.Set(ctx, OracleIndexKey(r.Symbol), scaleInt(r.Index), 0)
 		pipe.Set(ctx, OracleIndexTsKey(r.Symbol), ts, 0)
 	}
+	// USD conversion legs — the market-data pipeline's
+	// fx:rate:{CCY}USD contract (funding.RedisCrossRateSource and
+	// settlement.RedisUsdConverter consume these). Derived only from
+	// real marks: {CCY}/USD → leg=mark; USD/{CCY} → leg=1/mark.
+	// Crosses without a USD side emit nothing — their legs come from
+	// the constituent USD pairs, never a fabricated rate.
+	if base, quote, ok := splitSymbol(r.Symbol); ok {
+		switch {
+		case quote == "USD":
+			pipe.Set(ctx, FxRateKey(base), r.Mark.String(), 0)
+		case base == "USD":
+			pipe.Set(ctx, FxRateKey(quote),
+				decimal.One.Div(r.Mark).String(), 0)
+		}
+	}
 	// Delta on the mark channel — the markDeltaMsg shape is owned by
 	// risk.PublishMarkDelta; we marshal the identical contract here
 	// rather than importing the consumer package (single-writer rule).
 	pipe.Publish(ctx, MarkKey(r.Symbol), markDeltaJSON(r))
 	if _, err := pipe.Exec(ctx); err != nil {
 		return fmt.Errorf("oracle publish %s: %w", r.Symbol, err)
+	}
+	// T/N derivation runs after the mark commit — it needs fresh curves
+	// for both legs; absent or past-gate curves emit nothing (fail
+	// closed, never a guess). PublishSwapPoint owns the wire doc.
+	if p.Rates != nil {
+		if sp, ok := p.tomNext(ctx, r); ok {
+			if err := p.Rates.PublishSwapPoint(ctx, sp); err != nil {
+				return fmt.Errorf("oracle fwd points %s: %w", r.Symbol, err)
+			}
+		}
 	}
 	if p.Aeron != nil {
 		if err := p.Aeron.PublishMarkIndex(ctx, r.Symbol, r.Mark, r.Index, r.At); err != nil {

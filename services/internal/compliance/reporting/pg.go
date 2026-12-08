@@ -14,11 +14,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"exchange/internal/admin"
 	"exchange/internal/audit"
+	"exchange/internal/db"
 	excerrors "exchange/pkg/errors"
 )
 
@@ -39,22 +39,21 @@ func NewPgStore(pool *pgxpool.Pool) (*PgStore, error) {
 // Shared retry ladder (same SQLSTATE set as compliance/admin — spec §5.40)
 // ---------------------------------------------------------------------------
 
-var retryableSQLSTATE = map[string]bool{"23505": true, "40001": true, "40P01": true}
-
-func isRetryable(err error) bool {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return retryableSQLSTATE[pgErr.Code]
-	}
-	return false
-}
-
 // inTx runs fn inside a serializable transaction, retrying the whole
-// transaction on retryable conflicts (max 3 attempts).
+// transaction on retryable conflicts (max 3 attempts). Every fn body
+// carries an audit.Append link, so the session-scoped append lock is
+// taken BEFORE BeginTx — a serializable snapshot pinned at the first
+// data statement would otherwise let a lock waiter read a stale chain
+// tip and burn the retry budget on duplicate sequence_num (23505).
 func (s *PgStore) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	conn, release, err := audit.AcquireAppendConn(ctx, s.Pool)
+	if err != nil {
+		return err
+	}
+	defer release()
 	var lastErr error
 	for attempt := 1; attempt <= 3; attempt++ {
-		tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 		if err != nil {
 			return fmt.Errorf("reporting: begin tx: %w", err)
 		}
@@ -65,7 +64,7 @@ func (s *PgStore) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 		}
 		_ = tx.Rollback(ctx)
 		lastErr = err
-		if !isRetryable(err) {
+		if !db.IsRetryableConflict(err) {
 			return err
 		}
 	}

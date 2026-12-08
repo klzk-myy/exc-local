@@ -33,6 +33,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"exchange/internal/db"
 	"exchange/internal/ledger"
 	"exchange/pkg/decimal"
 )
@@ -149,167 +150,116 @@ type ReleaseResult struct {
 // are actionable — anything else returns SKIPPED (idempotent).
 func (s *DispatchService) Release(ctx context.Context, withdrawalID int64) (*ReleaseResult, error) {
 	res := &ReleaseResult{WithdrawalID: withdrawalID}
+	var (
+		payment    *RailPaymentRow
+		w          *DispatchableWithdrawal
+		postRaise  func()
+		dispatched bool
+	)
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		res = &ReleaseResult{WithdrawalID: withdrawalID}
+		payment, postRaise, dispatched = nil, nil, false
 
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "dispatch tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	w, err := s.store.WithdrawalForDispatch(ctx, tx, withdrawalID)
-	if err != nil {
-		return nil, err
-	}
-	if w.Status != FundingConfirmed {
-		res.Disposition = "SKIPPED"
-		res.Reason = "status " + w.Status
-		_ = tx.Rollback(ctx)
-		return res, nil
-	}
-	now := s.clock().UTC()
-	if w.HoldUntil != nil && w.HoldUntil.After(now) {
-		if _, err := s.store.InsertDispatchQueue(ctx, tx, w.ID,
-			QueueReasonDestinationHold); err != nil {
-			return nil, err
+		var ierr error
+		w, ierr = s.store.WithdrawalForDispatch(ctx, tx, withdrawalID)
+		if ierr != nil {
+			return ierr
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return nil, wrapCode("INTERNAL_ERROR", "hold queue commit", err)
+		if w.Status != FundingConfirmed {
+			res.Disposition = "SKIPPED"
+			res.Reason = "status " + w.Status
+			return nil
 		}
-		res.Disposition = "HELD"
-		res.Reason = QueueReasonDestinationHold
-		res.Queued = true
-		return res, nil
-	}
-
-	balances, err := s.store.NostroBalances(ctx, w.Currency)
-	if err != nil {
-		return nil, err
-	}
-	total := decimal.Zero
-	var debtor *NostroBalanceRow
-	for i := range balances {
-		b := balances[i]
-		if b.Status != "ACTIVE" {
-			continue
-		}
-		if debtor == nil {
-			debtor = &balances[i]
-		}
-		total = total.Add(b.Balance)
-	}
-	res.NostroTotal = total.String()
-
-	if total.LessThan(w.Amount) {
-		// Queue-not-reject: durable queue + alert rows commit atomically,
-		// then a best-effort auto-replenishment request + page.
-		shortfall := w.Amount.Sub(total)
-		res.Disposition = "QUEUED"
-		res.Reason = QueueReasonNostroInsufficient
-		res.Queued = true
-		res.Shortfall = shortfall.String()
-		if _, err := s.store.InsertDispatchQueue(ctx, tx, w.ID,
-			QueueReasonNostroInsufficient); err != nil {
-			return nil, err
-		}
-		summary := fmt.Sprintf(
-			"withdrawal %d queued — nostro %s cover %s < required %s (shortfall %s)",
-			w.ID, w.Currency, total.String(), w.Amount.String(), shortfall.String())
-		detail := fmt.Sprintf(`{"withdrawal_id":%d,"currency":%q,"amount":%q,"nostro_total":%q}`,
-			w.ID, w.Currency, w.Amount.String(), total.String())
-		if _, err := s.store.InsertFundingOpsAlert(ctx, tx, FundingOpsAlertRow{
-			Code:                 CodeNostroInsufficientFunds,
-			Severity:             "P1",
-			FundingTransactionID: &w.ID,
-			AccountID:            &w.AccountID,
-			Currency:             &w.Currency,
-			Amount:               &w.Amount,
-			Summary:              summary,
-			Detail:               []byte(detail),
-		}); err != nil {
-			return nil, err
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return nil, wrapCode("INTERNAL_ERROR", "queue commit", err)
-		}
-		s.autoReplenish(ctx, w.Currency, shortfall)
-		s.raise(ctx, "P1", CodeNostroInsufficientFunds, summary, nil)
-		return res, nil
-	}
-	return s.dispatch(ctx, tx, res, w, debtor, now)
-}
-
-// dispatch performs the sufficient-headroom leg: rail instruction +
-// queue close + COMPLETED inside tx, wallet-consuming journal after
-// commit (idempotent — a crashed post replays, never doubles).
-func (s *DispatchService) dispatch(ctx context.Context, tx pgx.Tx,
-	res *ReleaseResult, w *DispatchableWithdrawal, debtor *NostroBalanceRow,
-	now time.Time) (*ReleaseResult, error) {
-	var payment *RailPaymentRow
-	if s.rails != nil && debtor != nil {
-		p := s.outboundPayment(ctx, w, debtor)
-		// Phase-21 Task 21.3.2 — FATF R.16 gate: the outbound wire for a
-		// >= $1,000 transfer carries no envelope until originator and
-		// beneficiary info is complete. Missing fields → the record row
-		// lands inside this tx and the withdrawal queues HELD (never
-		// dispatched); the gate enriching Originator* feeds MT103 50K.
-		if s.travel != nil {
-			ep, missing, terr := s.travel.EnforceOutbound(ctx, tx, w, p)
-			if terr != nil {
-				return nil, terr // rollback — withdrawal stays CONFIRMED
+		now := s.clock().UTC()
+		if w.HoldUntil != nil && w.HoldUntil.After(now) {
+			if _, ierr := s.store.InsertDispatchQueue(ctx, tx, w.ID,
+				QueueReasonDestinationHold); ierr != nil {
+				return ierr
 			}
-			if len(missing) > 0 {
-				if _, err := s.store.InsertDispatchQueue(ctx, tx, w.ID,
-					QueueReasonTravelRuleMissing); err != nil {
-					return nil, err
-				}
-				summary := fmt.Sprintf(
-					"withdrawal %d held — FATF travel-rule fields missing (%s)",
-					w.ID, strings.Join(missing, ","))
-				detail := fmt.Sprintf(
-					`{"withdrawal_id":%d,"account_id":%d,"missing":%q}`,
-					w.ID, w.AccountID, strings.Join(missing, ","))
-				if _, err := s.store.InsertFundingOpsAlert(ctx, tx, FundingOpsAlertRow{
-					Code:                 QueueReasonTravelRuleMissing,
-					Severity:             "P1",
-					FundingTransactionID: &w.ID,
-					AccountID:            &w.AccountID,
-					Currency:             &w.Currency,
-					Amount:               &w.Amount,
-					Summary:              summary,
-					Detail:               []byte(detail),
-				}); err != nil {
-					return nil, err
-				}
-				if err := tx.Commit(ctx); err != nil {
-					return nil, wrapCode("INTERNAL_ERROR", "travel-rule hold commit", err)
-				}
-				s.raise(ctx, "P1", QueueReasonTravelRuleMissing, summary, nil)
-				res.Disposition = "HELD"
-				res.Reason = QueueReasonTravelRuleMissing
-				res.Queued = true
-				return res, nil
+			res.Disposition = "HELD"
+			res.Reason = QueueReasonDestinationHold
+			res.Queued = true
+			return nil
+		}
+
+		balances, berr := s.store.NostroBalances(ctx, w.Currency)
+		if berr != nil {
+			return berr
+		}
+		total := decimal.Zero
+		var debtor *NostroBalanceRow
+		for i := range balances {
+			b := balances[i]
+			if b.Status != "ACTIVE" {
+				continue
 			}
-			p = ep
+			if debtor == nil {
+				debtor = &balances[i]
+			}
+			total = total.Add(b.Balance)
 		}
-		rp, rerr := s.rails.Dispatch(ctx, tx, p)
-		if rerr != nil {
-			return nil, rerr
+		res.NostroTotal = total.String()
+
+		if total.LessThan(w.Amount) {
+			// Queue-not-reject: durable queue + alert rows commit
+			// atomically, then a best-effort auto-replenishment
+			// request + page.
+			shortfall := w.Amount.Sub(total)
+			res.Disposition = "QUEUED"
+			res.Reason = QueueReasonNostroInsufficient
+			res.Queued = true
+			res.Shortfall = shortfall.String()
+			if _, ierr := s.store.InsertDispatchQueue(ctx, tx, w.ID,
+				QueueReasonNostroInsufficient); ierr != nil {
+				return ierr
+			}
+			summary := fmt.Sprintf(
+				"withdrawal %d queued — nostro %s cover %s < required %s (shortfall %s)",
+				w.ID, w.Currency, total.String(), w.Amount.String(), shortfall.String())
+			detail := fmt.Sprintf(`{"withdrawal_id":%d,"currency":%q,"amount":%q,"nostro_total":%q}`,
+				w.ID, w.Currency, w.Amount.String(), total.String())
+			if _, ierr := s.store.InsertFundingOpsAlert(ctx, tx, FundingOpsAlertRow{
+				Code:                 CodeNostroInsufficientFunds,
+				Severity:             "P1",
+				FundingTransactionID: &w.ID,
+				AccountID:            &w.AccountID,
+				Currency:             &w.Currency,
+				Amount:               &w.Amount,
+				Summary:              summary,
+				Detail:               []byte(detail),
+			}); ierr != nil {
+				return ierr
+			}
+			ccy := w.Currency
+			postRaise = func() {
+				s.autoReplenish(ctx, ccy, shortfall)
+				s.raise(ctx, "P1", CodeNostroInsufficientFunds, summary, nil)
+			}
+			return nil
 		}
-		payment = rp
-	}
-	if q, qerr := s.store.DispatchQueueForUpdate(ctx, tx, w.ID); qerr != nil {
-		return nil, qerr
-	} else if q != nil {
-		if err := s.store.SetDispatchQueueStatus(ctx, tx, q.ID,
-			QueueDispatched, nil, &now); err != nil {
-			return nil, err
+		pmt, heldSummary, derr := s.dispatchInTx(ctx, tx, res, w, debtor, now)
+		if derr != nil {
+			return derr
 		}
-	}
-	if err := s.store.SetWithdrawalCompleted(ctx, tx, w.ID, now); err != nil {
+		payment = pmt
+		if heldSummary != "" {
+			postRaise = func() {
+				s.raise(ctx, "P1", QueueReasonTravelRuleMissing, heldSummary, nil)
+			}
+			return nil
+		}
+		dispatched = true
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "dispatch commit", err)
+	if postRaise != nil {
+		postRaise()
+		return res, nil
+	}
+	if !dispatched {
+		return res, nil
 	}
 
 	jres, jerr := s.poster.Post(ctx, ledger.Journal{
@@ -346,6 +296,78 @@ func (s *DispatchService) dispatch(ctx context.Context, tx pgx.Tx,
 		"amount":        w.Amount.String(),
 	})
 	return res, nil
+}
+
+// dispatchInTx performs the sufficient-headroom leg inside the caller's
+// transaction: rail instruction + queue close + COMPLETED. A travel-rule
+// hold queues the withdrawal inside the same tx — heldSummary comes
+// back non-empty so the caller raises the page after commit. The
+// wallet-consuming journal posts post-commit in Release (idempotent —
+// a crashed post replays, never doubles).
+func (s *DispatchService) dispatchInTx(ctx context.Context, tx pgx.Tx,
+	res *ReleaseResult, w *DispatchableWithdrawal, debtor *NostroBalanceRow,
+	now time.Time) (*RailPaymentRow, string, error) {
+	var payment *RailPaymentRow
+	if s.rails != nil && debtor != nil {
+		p := s.outboundPayment(ctx, w, debtor)
+		// Phase-21 Task 21.3.2 — FATF R.16 gate: the outbound wire for a
+		// >= $1,000 transfer carries no envelope until originator and
+		// beneficiary info is complete. Missing fields → the record row
+		// lands inside this tx and the withdrawal queues HELD (never
+		// dispatched); the gate enriching Originator* feeds MT103 50K.
+		if s.travel != nil {
+			ep, missing, terr := s.travel.EnforceOutbound(ctx, tx, w, p)
+			if terr != nil {
+				return nil, "", terr // rollback — withdrawal stays CONFIRMED
+			}
+			if len(missing) > 0 {
+				if _, err := s.store.InsertDispatchQueue(ctx, tx, w.ID,
+					QueueReasonTravelRuleMissing); err != nil {
+					return nil, "", err
+				}
+				summary := fmt.Sprintf(
+					"withdrawal %d held — FATF travel-rule fields missing (%s)",
+					w.ID, strings.Join(missing, ","))
+				detail := fmt.Sprintf(
+					`{"withdrawal_id":%d,"account_id":%d,"missing":%q}`,
+					w.ID, w.AccountID, strings.Join(missing, ","))
+				if _, err := s.store.InsertFundingOpsAlert(ctx, tx, FundingOpsAlertRow{
+					Code:                 QueueReasonTravelRuleMissing,
+					Severity:             "P1",
+					FundingTransactionID: &w.ID,
+					AccountID:            &w.AccountID,
+					Currency:             &w.Currency,
+					Amount:               &w.Amount,
+					Summary:              summary,
+					Detail:               []byte(detail),
+				}); err != nil {
+					return nil, "", err
+				}
+				res.Disposition = "HELD"
+				res.Reason = QueueReasonTravelRuleMissing
+				res.Queued = true
+				return nil, summary, nil
+			}
+			p = ep
+		}
+		rp, rerr := s.rails.Dispatch(ctx, tx, p)
+		if rerr != nil {
+			return nil, "", rerr
+		}
+		payment = rp
+	}
+	if q, qerr := s.store.DispatchQueueForUpdate(ctx, tx, w.ID); qerr != nil {
+		return nil, "", qerr
+	} else if q != nil {
+		if err := s.store.SetDispatchQueueStatus(ctx, tx, q.ID,
+			QueueDispatched, nil, &now); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := s.store.SetWithdrawalCompleted(ctx, tx, w.ID, now); err != nil {
+		return nil, "", err
+	}
+	return payment, "", nil
 }
 
 // notify fires the optional client notification — post-commit,
@@ -427,19 +449,17 @@ func (s *DispatchService) autoReplenish(ctx context.Context, currency string,
 		return
 	}
 	sort.Slice(act, func(i, j int) bool { return act[i].Balance.LessThan(act[j].Balance) })
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return
+	if aerr := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		_, ierr := s.store.InsertReplenishmentRequest(ctx, tx, ReplenishmentRow{
+			Currency:       currency,
+			Amount:         shortfall,
+			SourceNostroID: act[len(act)-1].ID, // reserve (richest)
+			TargetNostroID: act[0].ID,          // operating (most drained)
+		})
+		return ierr
+	}); aerr != nil {
+		s.log("funding: auto-replenish insert %s: %v", currency, aerr)
 	}
-	if _, err := s.store.InsertReplenishmentRequest(ctx, tx, ReplenishmentRow{
-		Currency:       currency,
-		Amount:         shortfall,
-		SourceNostroID: act[len(act)-1].ID, // reserve (richest)
-		TargetNostroID: act[0].ID,          // operating (most drained)
-	}); err != nil {
-		s.log("funding: auto-replenish insert %s: %v", currency, err)
-	}
-	_ = tx.Commit(ctx)
 }
 
 // raise pages the ops channel (best-effort — the durable alert row is
@@ -459,16 +479,14 @@ func (s *DispatchService) raise(ctx context.Context, sev, code, summary string, 
 // where the business tx already closed).
 func (s *DispatchService) raiseOpsRow(ctx context.Context, w *DispatchableWithdrawal,
 	sev, code, summary string) {
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return
-	}
-	_, _ = s.store.InsertFundingOpsAlert(ctx, tx, FundingOpsAlertRow{
-		Code: code, Severity: sev, FundingTransactionID: &w.ID,
-		AccountID: &w.AccountID, Currency: &w.Currency, Amount: &w.Amount,
-		Summary: summary,
+	_ = db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		_, err := s.store.InsertFundingOpsAlert(ctx, tx, FundingOpsAlertRow{
+			Code: code, Severity: sev, FundingTransactionID: &w.ID,
+			AccountID: &w.AccountID, Currency: &w.Currency, Amount: &w.Amount,
+			Summary: summary,
+		})
+		return err
 	})
-	_ = tx.Commit(ctx)
 	s.raise(ctx, sev, code, summary, nil)
 }
 
@@ -573,37 +591,34 @@ func (s *DispatchService) RequestReplenishment(ctx context.Context, adminID int6
 	if !amount.IsPositive() {
 		return nil, errCode("INVALID_REQUEST", "amount must be positive")
 	}
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "replenishment tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	for _, id := range sortedIDs(sourceID, targetID) {
-		n, nerr := s.store.NostroForUpdate(ctx, tx, id)
-		if nerr != nil {
-			return nil, nerr
+	var r *ReplenishmentRow
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		for _, id := range sortedIDs(sourceID, targetID) {
+			n, nerr := s.store.NostroForUpdate(ctx, tx, id)
+			if nerr != nil {
+				return nerr
+			}
+			if n.Currency != currency {
+				return errf("INVALID_REQUEST",
+					"nostro account %d is %s-denominated, not %s", id, n.Currency, currency)
+			}
+			if n.Status != "ACTIVE" {
+				return errf("INVALID_LIFECYCLE_TRANSITION",
+					"nostro account %d is %s — replenishment requires ACTIVE", id, n.Status)
+			}
 		}
-		if n.Currency != currency {
-			return nil, errf("INVALID_REQUEST",
-				"nostro account %d is %s-denominated, not %s", id, n.Currency, currency)
-		}
-		if n.Status != "ACTIVE" {
-			return nil, errf("INVALID_LIFECYCLE_TRANSITION",
-				"nostro account %d is %s — replenishment requires ACTIVE", id, n.Status)
-		}
-	}
-	r, err := s.store.InsertReplenishmentRequest(ctx, tx, ReplenishmentRow{
-		Currency:       currency,
-		Amount:         amount,
-		SourceNostroID: sourceID,
-		TargetNostroID: targetID,
-		RequestedBy:    &adminID,
+		var ierr error
+		r, ierr = s.store.InsertReplenishmentRequest(ctx, tx, ReplenishmentRow{
+			Currency:       currency,
+			Amount:         amount,
+			SourceNostroID: sourceID,
+			TargetNostroID: targetID,
+			RequestedBy:    &adminID,
+		})
+		return ierr
 	})
 	if err != nil {
 		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "replenishment commit", err)
 	}
 	return r, nil
 }
@@ -614,79 +629,76 @@ func (s *DispatchService) RequestReplenishment(ctx context.Context, adminID int6
 // source overdraft aborts INSUFFICIENT_BALANCE (fail closed).
 func (s *DispatchService) DecideReplenishment(ctx context.Context, adminID,
 	requestID int64, approve bool, note string) (*ReplenishmentRow, error) {
-	tx, err := s.store.BeginTx(ctx)
+	var r *ReplenishmentRow
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		var ierr error
+		r, ierr = s.store.ReplenishmentForUpdate(ctx, tx, requestID)
+		if ierr != nil {
+			return ierr
+		}
+		if r.Status != ReplenPending {
+			return errf("INVALID_LIFECYCLE_TRANSITION",
+				"replenishment %d is %s — only PENDING_APPROVAL is decidable", r.ID, r.Status)
+		}
+		// Dual control: a human approver must differ from the requester;
+		// a dispatcher-auto request (requested_by NULL) takes any single
+		// admin.
+		if r.RequestedBy != nil && *r.RequestedBy == adminID {
+			return errCode("DUAL_CONTROL_VIOLATION",
+				"approver must differ from the requester")
+		}
+		now := s.clock().UTC()
+		var notePtr *string
+		if note != "" {
+			notePtr = &note
+		}
+		if !approve {
+			if ierr := s.store.SetReplenishmentStatus(ctx, tx, r.ID, ReplenRejected,
+				adminID, notePtr, now); ierr != nil {
+				return ierr
+			}
+			r.Status = ReplenRejected
+			return nil
+		}
+		// Execute the two-sided movement — both rows locked in id order
+		// (deadlock-safe); source overdraft refuses INSUFFICIENT_BALANCE.
+		var src, tgt *NostroBalanceRow
+		for _, id := range sortedIDs(r.SourceNostroID, r.TargetNostroID) {
+			n, nerr := s.store.NostroForUpdate(ctx, tx, id)
+			if nerr != nil {
+				return nerr
+			}
+			if n.Status != "ACTIVE" {
+				return errf("INVALID_LIFECYCLE_TRANSITION",
+					"nostro account %d is %s — replenishment requires ACTIVE", id, n.Status)
+			}
+			switch id {
+			case r.SourceNostroID:
+				src = n
+			default:
+				tgt = n
+			}
+		}
+		if src.Currency != r.Currency || tgt.Currency != r.Currency {
+			return errf("INVALID_REQUEST", "nostro currency mismatch vs request %s", r.Currency)
+		}
+		if _, ierr := s.store.AdjustNostroBalance(ctx, tx, src.ID, r.Amount.Neg()); ierr != nil {
+			return ierr
+		}
+		if _, ierr := s.store.AdjustNostroBalance(ctx, tx, tgt.ID, r.Amount); ierr != nil {
+			return ierr
+		}
+		if ierr := s.store.SetReplenishmentStatus(ctx, tx, r.ID, ReplenExecuted,
+			adminID, notePtr, now); ierr != nil {
+			return ierr
+		}
+		r.Status = ReplenExecuted
+		r.ApprovedBy = &adminID
+		return nil
+	})
 	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "replenishment tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	r, err := s.store.ReplenishmentForUpdate(ctx, tx, requestID)
-	if err != nil {
 		return nil, err
 	}
-	if r.Status != ReplenPending {
-		return nil, errf("INVALID_LIFECYCLE_TRANSITION",
-			"replenishment %d is %s — only PENDING_APPROVAL is decidable", r.ID, r.Status)
-	}
-	// Dual control: a human approver must differ from the requester; a
-	// dispatcher-auto request (requested_by NULL) takes any single admin.
-	if r.RequestedBy != nil && *r.RequestedBy == adminID {
-		return nil, errCode("DUAL_CONTROL_VIOLATION",
-			"approver must differ from the requester")
-	}
-	now := s.clock().UTC()
-	var notePtr *string
-	if note != "" {
-		notePtr = &note
-	}
-	if !approve {
-		if err := s.store.SetReplenishmentStatus(ctx, tx, r.ID, ReplenRejected,
-			adminID, notePtr, now); err != nil {
-			return nil, err
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return nil, wrapCode("INTERNAL_ERROR", "reject commit", err)
-		}
-		r.Status = ReplenRejected
-		return r, nil
-	}
-	// Execute the two-sided movement — both rows locked in id order
-	// (deadlock-safe); source overdraft refuses INSUFFICIENT_BALANCE.
-	var src, tgt *NostroBalanceRow
-	for _, id := range sortedIDs(r.SourceNostroID, r.TargetNostroID) {
-		n, nerr := s.store.NostroForUpdate(ctx, tx, id)
-		if nerr != nil {
-			return nil, nerr
-		}
-		if n.Status != "ACTIVE" {
-			return nil, errf("INVALID_LIFECYCLE_TRANSITION",
-				"nostro account %d is %s — replenishment requires ACTIVE", id, n.Status)
-		}
-		switch id {
-		case r.SourceNostroID:
-			src = n
-		default:
-			tgt = n
-		}
-	}
-	if src.Currency != r.Currency || tgt.Currency != r.Currency {
-		return nil, errf("INVALID_REQUEST", "nostro currency mismatch vs request %s", r.Currency)
-	}
-	if _, err := s.store.AdjustNostroBalance(ctx, tx, src.ID, r.Amount.Neg()); err != nil {
-		return nil, err
-	}
-	if _, err := s.store.AdjustNostroBalance(ctx, tx, tgt.ID, r.Amount); err != nil {
-		return nil, err
-	}
-	if err := s.store.SetReplenishmentStatus(ctx, tx, r.ID, ReplenExecuted,
-		adminID, notePtr, now); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "execute commit", err)
-	}
-	r.Status = ReplenExecuted
-	r.ApprovedBy = &adminID
 	return r, nil
 }
 

@@ -10,6 +10,7 @@ package backoffice
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -307,4 +308,75 @@ func TestPgAllocations_Integration(t *testing.T) {
 	// Down-migration sanity isn't exercised here (objects verified
 	// structurally above); the reverse DDL is smoke-tested by apply+drop
 	// in migration CI.
+}
+
+// TestPgAllocStore_ConcurrentEventAppend races same-group
+// trade_allocation_events writers through InTx. appendEvent's
+// MAX(seq)+1 reads a snapshot pinned before any in-tx lock could grant —
+// without the lock-before-BEGIN serialization in InTx, losers surface a
+// bare 23505 instead of converging to distinct seqs.
+func TestPgAllocStore_ConcurrentEventAppend(t *testing.T) {
+	ctx, pool := boTestPool(t)
+	allocBoSchema(t, ctx, pool)
+
+	if _, err := pool.Exec(ctx, `INSERT INTO accounts DEFAULT VALUES`); err != nil {
+		t.Fatal(err)
+	}
+	var instrID, groupID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO instruments (symbol, base_currency, quote_currency, settlement_cycle)
+		VALUES ('EURUSD','EUR','USD',1) RETURNING id`).Scan(&instrID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO average_price_groups
+		 (group_ref, manager_account_id, instrument_id, side, capacity, allocation_method)
+		VALUES ('PG-RACE', 1, $1, '1', 'CLIENT', 'MANUAL') RETURNING id`,
+		instrID).Scan(&groupID); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := NewPgAllocStore(pool, &recordingLedger{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const writers = 8
+	const perWriter = 3
+	var wg sync.WaitGroup
+	errs := make([]error, writers)
+	for w := 0; w < writers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < perWriter; i++ {
+				err := st.InTx(ctx, func(ctx context.Context, tx AllocationTx) error {
+					return tx.AppendEvent(ctx, groupID, nil, EvAveragePriced, nil,
+						map[string]any{"w": w, "i": i}, "bo.test", nil)
+				})
+				if err != nil {
+					errs[w] = err
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	for w, err := range errs {
+		if err != nil {
+			t.Fatalf("writer %d: %v", w, err)
+		}
+	}
+
+	var n int
+	var dup int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*), count(*) - count(DISTINCT seq)
+		  FROM trade_allocation_events WHERE group_id=$1`, groupID).
+		Scan(&n, &dup); err != nil {
+		t.Fatal(err)
+	}
+	if dup != 0 || n != writers*perWriter {
+		t.Fatalf("events: %d rows, %d duplicate seqs", n, dup)
+	}
 }

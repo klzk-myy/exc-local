@@ -226,7 +226,10 @@ func (s *PgSwapRateHistory) Query(ctx context.Context, q SwapRateHistoryQuery) (
 		b.WriteString(" AND sr.effective_date >= " + arg(q.From.UTC()))
 	}
 	if !q.To.IsZero() {
-		b.WriteString(" AND sr.effective_date < " + arg(q.To.UTC()))
+		// ::timestamptz keeps To an instant bound — without it pgx
+		// binds the param as DATE and today's sheets compare
+		// effective_date < today 00:00 (always false).
+		b.WriteString(" AND sr.effective_date < " + arg(q.To.UTC()) + "::timestamptz")
 	}
 	if !q.PublishedBefore.IsZero() {
 		b.WriteString(" AND sr.ingested_at <= " + arg(q.PublishedBefore.UTC()))
@@ -316,7 +319,7 @@ func (s *PgSwapRateHistory) journalFor(ctx context.Context, rates []SwapRateRow)
 		FROM swap_accrual_records
 		WHERE instrument_id = ANY($2::bigint[])
 		  AND (accrued_at AT TIME ZONE $1)::date BETWEEN $3::date AND $4::date
-		GROUP BY instrument_id, roll_date, side`,
+		GROUP BY instrument_id, (accrued_at AT TIME ZONE $1)::date, side`,
 		s.zone(), ids, minD, maxD)
 	if err != nil {
 		return nil, fmt.Errorf("swap history journal: %w", err)

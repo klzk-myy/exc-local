@@ -14,6 +14,7 @@ package reconciliation
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"exchange/pkg/decimal"
 )
@@ -153,11 +154,16 @@ func (c OrdersChecker) walReplay(ctx context.Context, s Scope) (*walReplay, *Fin
 }
 
 // TradesChecker diffs the persisted trade tape against journaled TRADE
-// events.
+// events. Ch (nil → ch_* legs INCONCLUSIVE) extends the category to the
+// analytics-store projection — see check_analytics.go for the legs and
+// their no-halt severity contract. ChLag is the ingest-lag bound
+// (0 → defaultChLag).
 type TradesChecker struct {
-	Src  TradeSource
-	Wal  walSource
-	Acks AckSource // nil → every wal_vs_pg miss halts (pre-ack behavior)
+	Src   TradeSource
+	Wal   walSource
+	Acks  AckSource // nil → every wal_vs_pg miss halts (pre-ack behavior)
+	Ch    ChTradeSource
+	ChLag time.Duration
 }
 
 func (TradesChecker) Name() Category { return CatTrades }
@@ -169,7 +175,8 @@ func (c TradesChecker) Run(ctx context.Context, s Scope) ([]Finding, error) {
 	}
 	replay, prob := walReplayOrInconclusive(ctx, s, c.Wal, CatTrades)
 	if prob != nil {
-		return []Finding{*prob}, nil
+		out := []Finding{*prob}
+		return append(out, c.chLegs(ctx, s, nil)...), nil
 	}
 	walTrades := replay.TradeMap()
 	pg, err := c.Src.PgTrades(ctx)
@@ -182,14 +189,14 @@ func (c TradesChecker) Run(ctx context.Context, s Scope) ([]Finding, error) {
 		// production INSERT path exists as of Phase-13) — verification
 		// impossible, not a divergent row.
 		minTs, maxTs, entries := replay.Coverage()
-		return []Finding{InconclusiveFinding(CatTrades, string(CatTrades),
+		return append([]Finding{InconclusiveFinding(CatTrades, string(CatTrades),
 			"pg_projection",
 			fmt.Sprintf("%d journaled trades but the PG trades projection is "+
 				"empty — projection writer not landed, leg unverifiable",
 				len(walTrades))).WithDetail(map[string]any{
 			"wal_trades": len(walTrades), "wal_entries": entries,
 			"wal_min_ts_ns": minTs, "wal_max_ts_ns": maxTs,
-		})}, nil
+		})}, c.chLegs(ctx, s, replay)...), nil
 	}
 	pgByID := map[int64]PgTrade{}
 	for _, t := range pg {
@@ -243,6 +250,20 @@ func (c TradesChecker) Run(ctx context.Context, s Scope) ([]Finding, error) {
 		if _, ok := walTrades[uint64(t.ID)]; ok {
 			continue
 		}
+		if c.Acks != nil {
+			if dead == nil {
+				dead, _ = c.Acks.DeadLetters(ctx, "trade")
+				settled, _ = c.Acks.ProcessedTradeIDs(ctx)
+			}
+			// Operator-acknowledged permanent gap — the journal evidence
+			// is gone for good (dev WAL wipe, archive retirement) while
+			// the settled row stays; the registry records the gap rather
+			// than re-halting every run.
+			if _, ack := dead[t.ID]; ack {
+				deadN++
+				continue
+			}
+		}
 		out = append(out, AmountFinding(CatTrades, tradeSubject(t.ID),
 			"pg_vs_wal", t.Quantity, decimal.Zero, UnitQty).
 			WithDetail(map[string]any{
@@ -260,7 +281,7 @@ func (c TradesChecker) Run(ctx context.Context, s Scope) ([]Finding, error) {
 			},
 		})
 	}
-	return out, nil
+	return append(out, c.chLegs(ctx, s, replay)...), nil
 }
 
 // walReplayOrInconclusive replays s.WalDirs through src and renders any

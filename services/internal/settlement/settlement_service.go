@@ -49,6 +49,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 
+	"exchange/internal/db"
 	"exchange/internal/ledger"
 	excerrors "exchange/pkg/errors"
 )
@@ -1288,20 +1289,12 @@ func (s *PgxSettlementStore) ReleaseQueued(ctx context.Context, day time.Time) (
 	return int(tag.RowsAffected()), nil
 }
 
-// InTx runs fn inside a SERIALIZABLE transaction, rolling back on error.
+// InTx runs fn inside a SERIALIZABLE transaction, rolling back on error
+// and retrying the whole transaction on retryable conflicts (spec §5.40).
 func (s *PgxSettlementStore) InTx(ctx context.Context, fn func(ctx context.Context, tx SettlementTx) error) error {
-	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return fmt.Errorf("settlement tx begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(ctx, pgxSettlementTx{tx: tx, poster: s.Poster}); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("settlement tx commit: %w", err)
-	}
-	return nil
+	return db.InSerializableTx(ctx, s.Pool, func(tx pgx.Tx) error {
+		return fn(ctx, pgxSettlementTx{tx: tx, poster: s.Poster})
+	})
 }
 
 type pgxSettlementTx struct {

@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"exchange/internal/db"
 	"exchange/internal/errs"
 	"exchange/pkg/decimal"
 	excerrors "exchange/pkg/errors"
@@ -132,6 +133,10 @@ type Querier interface {
 
 // RunInTx invokes fn inside a SERIALIZABLE transaction when q is a pool,
 // or inline when q is already a pgx.Tx (dual-control executor path).
+// The pool path retries the whole transaction on retryable conflicts
+// (spec §5.40: 23505 / 40001 / 40P01) — per-entity seq allocators like
+// trade_allocation_events' MAX+1 can compute a duplicate under a stale
+// serializable snapshot, and only the whole-tx retry re-reads the tip.
 func RunInTx(ctx context.Context, q Querier, fn func(Querier) error) error {
 	if q == nil {
 		return excerrors.New(CodeServiceDegraded, "backoffice: store not configured")
@@ -144,18 +149,25 @@ func RunInTx(ctx context.Context, q Querier, fn func(Querier) error) error {
 		return excerrors.New(CodeServiceDegraded,
 			fmt.Sprintf("backoffice: unsupported querier %T", q))
 	}
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return fmt.Errorf("backoffice: begin tx: %w", err)
+	var lastErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		if err != nil {
+			return fmt.Errorf("backoffice: begin tx: %w", err)
+		}
+		if err = fn(tx); err == nil {
+			if err = tx.Commit(ctx); err == nil {
+				return nil
+			}
+		}
+		_ = tx.Rollback(ctx)
+		lastErr = err
+		if !db.IsRetryableConflict(err) {
+			return err
+		}
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("backoffice: commit: %w", err)
-	}
-	return nil
+	return excerrors.Wrap("TRANSACTION_CONFLICT_RETRY_EXHAUSTED",
+		"backoffice transaction failed after 3 attempts", lastErr)
 }
 
 // ---------------------------------------------------------------------------

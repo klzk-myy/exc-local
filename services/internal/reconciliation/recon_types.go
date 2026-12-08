@@ -67,7 +67,15 @@ type Finding struct {
 	Severity   Severity         `json:"severity"`
 	HaltScope  string           `json:"halt_scope,omitempty"`
 	HaltTarget string           `json:"halt_target,omitempty"`
-	Detail     map[string]any   `json:"detail,omitempty"`
+	// NoHalt exempts a MISMATCH finding from protective halts: it still
+	// counts as a mismatch (MISMATCH run + P1 page) but emitHalts skips
+	// it. For divergences whose store is a downstream reporting
+	// projection — ClickHouse analytics — where the system's own stance
+	// is "degrade the reporting surface, keep trading". There is no
+	// enforcement boundary for reporting correctness, so the protective
+	// action is the loud page, not a trading suspension.
+	NoHalt  bool           `json:"no_halt,omitempty"`
+	Detail  map[string]any `json:"detail,omitempty"`
 }
 
 // AmountFinding builds a MISMATCH finding with the measured triple.
@@ -95,6 +103,13 @@ func InconclusiveFinding(cat Category, subject, leg, reason string) Finding {
 // WithHalt stamps the protective scope onto a MISMATCH finding.
 func (f Finding) WithHalt(scope, target string) Finding {
 	f.HaltScope, f.HaltTarget = scope, target
+	return f
+}
+
+// WithNoHalt exempts the finding from halt dispatch — MISMATCH severity
+// (P1 page, run status) without a trading suspension (see the field doc).
+func (f Finding) WithNoHalt() Finding {
+	f.NoHalt = true
 	return f
 }
 

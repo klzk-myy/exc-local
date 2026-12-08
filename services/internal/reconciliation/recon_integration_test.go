@@ -87,7 +87,7 @@ func TestReconciliationFullCycle(t *testing.T) {
 		Alerter: NewDurableOpsAlerter(pool, capture),
 		Halter:  NewPgHalter(pool, flags),
 		Logf:    func(string, ...any) {},
-	}, DefaultCheckers(NewPgLegs(pool), nil, nil))
+	}, DefaultCheckers(NewPgLegs(pool), nil, nil, nil))
 	if err != nil {
 		t.Fatalf("engine: %v", err)
 	}

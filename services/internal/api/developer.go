@@ -20,9 +20,11 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	"exchange/internal/admin"
 	"exchange/internal/auth"
 	"exchange/internal/gateway"
 	"exchange/internal/ratelimit"
@@ -78,8 +80,12 @@ func keyView(k auth.APIKey) apiKeyView {
 }
 
 // DeveloperAPIKeys returns create/list/revoke handlers bound to the
-// shared auth.KeyStore (Task 5.3.38 machinery).
-func DeveloperAPIKeys(ks *auth.KeyStore) (create, list, revoke http.HandlerFunc) {
+// shared auth.KeyStore (Task 5.3.38 machinery). rolesFor is the §8.2
+// live-binding resolver: the "admin" scope is issuable only to callers
+// holding an ACTIVE admin role binding — sessions never carry the
+// scope, so key issuance is the only path to it and must not be
+// self-grantable (fail closed: nil resolver or resolver error ⇒ reject).
+func DeveloperAPIKeys(ks *auth.KeyStore, rolesFor admin.AdminRoleResolver) (create, list, revoke http.HandlerFunc) {
 	create = func(w http.ResponseWriter, r *http.Request) {
 		claims := auth.ClaimsFrom(r.Context())
 		if claims == nil || claims.AccountID == 0 {
@@ -101,6 +107,24 @@ func DeveloperAPIKeys(ks *auth.KeyStore) (create, list, revoke http.HandlerFunc)
 			WriteError(w, "INVALID_REQUEST",
 				"malformed body", gateway.RequestIDFrom(r.Context()), nil)
 			return
+		}
+		if slices.Contains(body.Scopes, "admin") {
+			var userID int64
+			if n, err := parseSubjectID(claims.Subject); err == nil {
+				userID = n
+			}
+			role := ""
+			if rolesFor != nil && userID > 0 {
+				if r2, err := rolesFor(r.Context(), userID); err == nil {
+					role = r2
+				}
+			}
+			if role == "" {
+				WriteError(w, "FORBIDDEN",
+					"admin scope requires an active venue-admin role binding",
+					gateway.RequestIDFrom(r.Context()), nil)
+				return
+			}
 		}
 		tier, ok := rateTierOrDefault(body.RateLimitTier)
 		if !ok {

@@ -46,6 +46,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"exchange/internal/admin"
+	"exchange/internal/db"
 	"exchange/internal/ledger"
 	"exchange/internal/settlement"
 	"exchange/pkg/decimal"
@@ -1919,18 +1920,9 @@ func (s *PgStore) InTx(ctx context.Context, fn func(ctx context.Context, tx Tx) 
 	if s.pool == nil {
 		return fmt.Errorf("backoffice: InTx on tx-scoped store")
 	}
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return excerrors.Wrap("INTERNAL_ERROR", "begin tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(ctx, &PgStore{q: tx}); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return excerrors.Wrap("INTERNAL_ERROR", "commit", err)
-	}
-	return nil
+	return db.InSerializableTx(ctx, s.pool, func(tx pgx.Tx) error {
+		return fn(ctx, &PgStore{q: tx})
+	})
 }
 
 // RawTx exposes the underlying pgx.Tx inside an InTx scope (nil at root).

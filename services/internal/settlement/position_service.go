@@ -31,6 +31,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"exchange/internal/db"
 	"exchange/pkg/decimal"
 	excerrors "exchange/pkg/errors"
 )
@@ -644,20 +645,12 @@ func NewPgxPositionStore(pool *pgxpool.Pool) *PgxPositionStore {
 	return &PgxPositionStore{Pool: pool}
 }
 
-// InTx runs fn inside a SERIALIZABLE transaction, rolling back on error.
+// InTx runs fn inside a SERIALIZABLE transaction, rolling back on error
+// and retrying the whole transaction on retryable conflicts (spec §5.40).
 func (s *PgxPositionStore) InTx(ctx context.Context, fn func(ctx context.Context, tx PositionTx) error) error {
-	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return fmt.Errorf("position tx begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(ctx, pgxPositionTx{tx: tx}); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("position tx commit: %w", err)
-	}
-	return nil
+	return db.InSerializableTx(ctx, s.Pool, func(tx pgx.Tx) error {
+		return fn(ctx, pgxPositionTx{tx: tx})
+	})
 }
 
 type pgxPositionTx struct{ tx pgx.Tx }

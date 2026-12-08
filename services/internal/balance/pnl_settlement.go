@@ -36,6 +36,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"exchange/internal/db"
 	"exchange/internal/ledger"
 	"exchange/internal/position"
 	"exchange/pkg/decimal"
@@ -402,47 +403,47 @@ func (s *PgxStore) RecordSettlement(ctx context.Context, journalEntryID int64, r
 	if len(recs) == 0 {
 		return false, excerrors.New(CodeInvalidSettlement, "RecordSettlement requires >= 1 record")
 	}
-	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return false, fmt.Errorf("settlement tx begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
 	var jid any
 	if journalEntryID > 0 {
 		jid = journalEntryID
 	}
 	var id int64
-	err = tx.QueryRow(ctx,
-		`INSERT INTO currency_conversions
-		   (account_id, from_currency, to_currency, from_amount, to_amount,
-		    rate, rate_path, reference_type, reference_id, journal_entry_id)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-		 ON CONFLICT (reference_type, reference_id, from_currency) DO NOTHING
-		 RETURNING id`,
-		recs[0].AccountID, recs[0].FromCurrency, recs[0].ToCurrency,
-		recs[0].FromAmount, recs[0].ToAmount, recs[0].Rate, recs[0].RatePath,
-		recs[0].ReferenceType, recs[0].ReferenceID, jid).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return true, nil // receipt exists → duplicate
-	}
-	if err != nil {
-		return false, err
-	}
-	for _, rec := range recs[1:] {
-		if _, err := tx.Exec(ctx,
+	var dup bool
+	err := db.InSerializableTx(ctx, s.Pool, func(tx pgx.Tx) error {
+		dup = false // reset per attempt — a retried insert must not report stale dup
+		err := tx.QueryRow(ctx,
 			`INSERT INTO currency_conversions
 			   (account_id, from_currency, to_currency, from_amount, to_amount,
 			    rate, rate_path, reference_type, reference_id, journal_entry_id)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-			rec.AccountID, rec.FromCurrency, rec.ToCurrency, rec.FromAmount,
-			rec.ToAmount, rec.Rate, rec.RatePath, rec.ReferenceType,
-			rec.ReferenceID, jid); err != nil {
-			return false, err
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+			 ON CONFLICT (reference_type, reference_id, from_currency) DO NOTHING
+			 RETURNING id`,
+			recs[0].AccountID, recs[0].FromCurrency, recs[0].ToCurrency,
+			recs[0].FromAmount, recs[0].ToAmount, recs[0].Rate, recs[0].RatePath,
+			recs[0].ReferenceType, recs[0].ReferenceID, jid).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			dup = true
+			return nil // receipt exists → duplicate
 		}
+		if err != nil {
+			return err
+		}
+		for _, rec := range recs[1:] {
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO currency_conversions
+				   (account_id, from_currency, to_currency, from_amount, to_amount,
+				    rate, rate_path, reference_type, reference_id, journal_entry_id)
+				 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+				rec.AccountID, rec.FromCurrency, rec.ToCurrency, rec.FromAmount,
+				rec.ToAmount, rec.Rate, rec.RatePath, rec.ReferenceType,
+				rec.ReferenceID, jid); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return false, fmt.Errorf("settlement tx commit: %w", err)
-	}
-	return false, nil
+	return dup, nil
 }

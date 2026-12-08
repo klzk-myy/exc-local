@@ -31,6 +31,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"exchange/internal/db"
 	excredis "exchange/internal/redis"
 	"exchange/pkg/decimal"
 	excerrors "exchange/pkg/errors"
@@ -253,29 +254,25 @@ func (s *MarginCallService) ensureMarginCall(ctx context.Context, accountID int6
 	}
 
 	expires := s.now().Add(MarginCallWindowSeconds * time.Second)
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return fmt.Errorf("margin call: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	ev := &MarginCallEvent{
-		AccountID:      accountID,
-		MarginLevelPct: lv.MarginLevelPct,
-		ThresholdPct:   th.MarginCallPct,
-		Status:         MarginCallOpen,
-		NotifiedAt:     s.now(),
-		ExpiresAt:      expires,
-	}
-	evID, err := s.store.InsertMarginCall(ctx, tx, ev)
+	var evID int64
+	err = db.InSerializableTx(ctx, s.pool, func(tx pgx.Tx) error {
+		ev := &MarginCallEvent{
+			AccountID:      accountID,
+			MarginLevelPct: lv.MarginLevelPct,
+			ThresholdPct:   th.MarginCallPct,
+			Status:         MarginCallOpen,
+			NotifiedAt:     s.now(),
+			ExpiresAt:      expires,
+		}
+		var ierr error
+		evID, ierr = s.store.InsertMarginCall(ctx, tx, ev)
+		if ierr != nil {
+			return ierr
+		}
+		return s.store.SetMarginAccountStatusTx(ctx, tx, accountID, "MARGIN_CALL")
+	})
 	if err != nil {
 		return err
-	}
-	if err := s.store.SetMarginAccountStatusTx(ctx, tx, accountID, "MARGIN_CALL"); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("margin call: commit event %d: %w", evID, err)
 	}
 
 	pipe := s.rdb.TxPipeline()

@@ -28,6 +28,7 @@ import (
 // consumes — *SubmissionsLedger implements it; tests fake it.
 type TransportLedger interface {
 	Insert(ctx context.Context, r *TransportRow) error
+	ReclaimParked(ctx context.Context, r *TransportRow) (bool, error)
 	LatestFor(ctx context.Context, reportSubmissionID int64) (*TransportRow, error)
 	AppendResponse(ctx context.Context, transportID int64, httpStatus int,
 		body []byte, endpoint string) error
@@ -105,6 +106,21 @@ func (d *SubmissionDispatcher) dispatch(ctx context.Context, sub *reporting.Subm
 	client, ok := d.Clients[sub.Destination]
 	now := d.now()
 
+	// One occupancy check up front: any transport row already occupying
+	// this (artifact, attempt) slot that is not the parked config-fault
+	// marker means the attempt is ledgered — in-flight, acked, or owned
+	// by the repair loop. Checking before Insert keeps replays and
+	// parked artifacts from hammering the unique key every sweep.
+	prev, err := d.Ledger.LatestFor(ctx, sub.ReportSubmissionID)
+	if err != nil {
+		return err
+	}
+	parked := prev != nil && prev.Attempt == sub.Attempt &&
+		prev.ErrorCode == "ENDPOINT_UNCONFIGURED"
+	if prev != nil && prev.Attempt >= sub.Attempt && !parked {
+		return nil // attempt already ledgered — nothing to do
+	}
+
 	row := &TransportRow{
 		ReportSubmissionID: sub.ReportSubmissionID,
 		ReportEventID:      sub.EventID,
@@ -121,13 +137,11 @@ func (d *SubmissionDispatcher) dispatch(ctx context.Context, sub *reporting.Subm
 	}
 
 	if !ok || client == nil {
+		if parked {
+			return nil // defect already ledgered — don't spam
+		}
 		// Unconfigured endpoint — fail closed: ledger the defect once
 		// per artifact, alert, park for config fix (retry in 1h).
-		if prev, err := d.Ledger.LatestFor(ctx, sub.ReportSubmissionID); err != nil {
-			return err
-		} else if prev != nil && prev.ErrorCode == "ENDPOINT_UNCONFIGURED" {
-			return nil // already ledgered — don't spam
-		}
 		row.AckStatus = TkFailed
 		row.ErrorCode = "ENDPOINT_UNCONFIGURED"
 		row.ErrorDetail = fmt.Sprintf("no vendor client for %s", sub.Destination)
@@ -144,9 +158,21 @@ func (d *SubmissionDispatcher) dispatch(ctx context.Context, sub *reporting.Subm
 	}
 	row.DestinationEndpoint = client.EndpointLabel()
 
-	if err := d.Ledger.Insert(ctx, row); err != nil {
+	if parked {
+		// The slot's row was never a wire attempt — reclaim it as this
+		// attempt's transport row rather than letting the unique key
+		// shadow the artifact forever after the endpoint comes online.
+		row.ID = prev.ID
+		reclaimed, rerr := d.Ledger.ReclaimParked(ctx, row)
+		if rerr != nil {
+			return rerr
+		}
+		if !reclaimed {
+			return nil // raced — the row became a real attempt elsewhere
+		}
+	} else if err := d.Ledger.Insert(ctx, row); err != nil {
 		if isUniqueViolation(err) {
-			return nil // this wire attempt already ledgered (replay)
+			return nil // TOCTOU replay — the attempt landed elsewhere
 		}
 		return err
 	}

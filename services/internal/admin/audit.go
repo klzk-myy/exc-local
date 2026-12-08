@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"exchange/internal/audit"
+	"exchange/internal/db"
 
 	excerrors "exchange/pkg/errors"
 )
@@ -121,31 +121,6 @@ func Log(ctx context.Context, tx pgx.Tx, e AuditEntry) (auditID, chainSeq int64,
 	return auditID, chain.SequenceNum, nil
 }
 
-// retryableSQLSTATEs mirrors audit.isRetryable (unexported): unique
-// violation on the chain sequence, serialization failure, deadlock —
-// spec §5.40 whole-transaction retry classes.
-var retryableSQLSTATEs = map[string]bool{
-	"23505": true,
-	"40001": true,
-	"40P01": true,
-}
-
-func isRetryable(err error) bool {
-	var pgErr *pgconn.PgError
-	for err != nil {
-		if e, ok := err.(*pgconn.PgError); ok {
-			pgErr = e
-			break
-		}
-		u, ok := err.(interface{ Unwrap() error })
-		if !ok {
-			break
-		}
-		err = u.Unwrap()
-	}
-	return pgErr != nil && retryableSQLSTATEs[pgErr.Code]
-}
-
 // LogAuto is the pool-based convenience form: runs Log in its own
 // SERIALIZABLE transaction and retries the whole transaction on
 // retryable conflicts (max 3 attempts, spec §5.40). For callers whose
@@ -153,9 +128,17 @@ func isRetryable(err error) bool {
 // action and its audit row commit atomically — LogAuto only suits
 // standalone audit events (e.g. support-view reads).
 func LogAuto(ctx context.Context, pool *pgxpool.Pool, e AuditEntry) (auditID, chainSeq int64, err error) {
+	// Session-scoped append lock BEFORE BeginTx — a serializable snapshot
+	// pins at the first data statement, so the lock must be granted first
+	// for the chain tail read to see every committed append.
+	conn, release, err := audit.AcquireAppendConn(ctx, pool)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer release()
 	var lastErr error
 	for attempt := 1; attempt <= 3; attempt++ {
-		tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 		if err != nil {
 			return 0, 0, fmt.Errorf("admin audit: begin tx: %w", err)
 		}
@@ -167,7 +150,7 @@ func LogAuto(ctx context.Context, pool *pgxpool.Pool, e AuditEntry) (auditID, ch
 		}
 		_ = tx.Rollback(ctx)
 		lastErr = err
-		if !isRetryable(err) {
+		if !db.IsRetryableConflict(err) {
 			return 0, 0, err
 		}
 	}

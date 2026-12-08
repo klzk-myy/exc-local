@@ -140,7 +140,12 @@ func run(argv []string) error {
 	}
 	candle := ohlcv.NewEngine(ohlcv.Config{Logger: log}, candleDeps)
 
+	var resolver analytics.OrderResolver
+	if pgPool != nil {
+		resolver = analytics.NewPGOrderResolver(pgPool, metrics, log)
+	}
 	cons := analytics.NewConsumer(nc, ing, analytics.ConsumerOptions{
+		Resolver: resolver,
 		OnTradeFill: func(symbol string, tradeID, seq uint64, priceE8, qtyE8 int64, ts time.Time) {
 			candle.HandleTrade(ctx, ohlcv.TradeEvent{
 				TradeID:  tradeID,
@@ -198,6 +203,15 @@ func run(argv []string) error {
 		go func() {
 			defer wg.Done()
 			ing.PollIncome(ctx, pgQuerier)
+		}()
+		// account_pnl snapshot driver — positions.realized/unrealized →
+		// CH buckets on the same cadence; connRef nil-conn tolerance
+		// keeps a CH outage a logged miss, never a panic.
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			analytics.NewPnLStore(connRef).PollSnapshots(ctx, pgQuerier, 0,
+				func(f string, a ...any) { log.Info(fmt.Sprintf(f, a...)) })
 		}()
 	}
 

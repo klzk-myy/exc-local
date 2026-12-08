@@ -172,3 +172,107 @@ func dayOnlyUTC(t time.Time) time.Time {
 	u := t.UTC()
 	return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
 }
+
+// ---------------------------------------------------------------------------
+// Position snapshot poll — the account_pnl writer driver.
+// ---------------------------------------------------------------------------
+
+// pnlSnapshotSQL projects the positions table's own maintained P&L
+// columns (settlement keeps realized_pnl/unrealized_pnl authoritative
+// per position row) into per-(account, instrument) buckets. Numeric
+// columns arrive ::text like the income/cohort polls and parse through
+// decimal — no float ever touches a money figure. Closed flat positions
+// (quantity=0, both P&L columns 0) carry no information and skip.
+const pnlSnapshotSQL = `
+SELECT p.account_id, p.instrument_id, i.symbol,
+       COALESCE(sum(p.realized_pnl),   0)::text,
+       COALESCE(sum(p.unrealized_pnl), 0)::text
+FROM positions p
+JOIN instruments i ON i.id = p.instrument_id
+WHERE p.quantity <> 0 OR p.realized_pnl <> 0 OR p.unrealized_pnl <> 0
+GROUP BY p.account_id, p.instrument_id, i.symbol`
+
+// SnapshotOnce reads the positions projection and Upserts today's
+// account_pnl buckets — one row per (account, instrument). Fees stay
+// zero: fee attribution is per-trade in income_ledger (COMMISSION rows),
+// not joinable per-instrument here — Report consumers derive fee totals
+// from the income side instead of a guessed split. Returns the row
+// count written.
+func (s *PnLStore) SnapshotOnce(ctx context.Context, q PGQuerier) (int, error) {
+	if s == nil || s.ch == nil {
+		return 0, ErrNoClickHouse
+	}
+	if q == nil {
+		return 0, errors.New("analytics: pnl snapshot: no postgres source")
+	}
+	rows, err := q.Query(ctx, pnlSnapshotSQL)
+	if err != nil {
+		return 0, fmt.Errorf("analytics: pnl snapshot query: %w", err)
+	}
+	defer rows.Close()
+
+	now := time.Now().UTC()
+	if s.Now != nil {
+		now = s.Now().UTC()
+	}
+	var out []PnLRow
+	for rows.Next() {
+		var r PnLRow
+		var realized, unrealized string
+		if err := rows.Scan(&r.AccountID, &r.InstrumentID, &r.Symbol,
+			&realized, &unrealized); err != nil {
+			return 0, fmt.Errorf("analytics: pnl snapshot scan: %w", err)
+		}
+		r.Day = now // snapshot-of-today bucket; Upsert truncates to day
+		if r.Realized, err = decimal.NewFromString(realized); err != nil {
+			return 0, fmt.Errorf("analytics: pnl snapshot realized: %w", err)
+		}
+		if r.Unrealized, err = decimal.NewFromString(unrealized); err != nil {
+			return 0, fmt.Errorf("analytics: pnl snapshot unrealized: %w", err)
+		}
+		r.Fees = decimal.Zero
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("analytics: pnl snapshot rows: %w", err)
+	}
+	if err := s.Upsert(ctx, out...); err != nil {
+		return 0, err
+	}
+	return len(out), nil
+}
+
+// PollSnapshots runs SnapshotOnce on a fixed cadence — same loop shape
+// as Ingester.PollIncome (immediate first pass, then tick-driven; a
+// failed pass logs and waits for the next tick rather than dying).
+// interval <= 0 defaults to 60s.
+func (s *PnLStore) PollSnapshots(ctx context.Context, q PGQuerier,
+	interval time.Duration, logf func(string, ...any)) {
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	snap := func() {
+		n, err := s.SnapshotOnce(ctx, q)
+		if err != nil {
+			logf("analytics: pnl snapshot poll failed: %v", err)
+			return
+		}
+		if n > 0 {
+			logf("analytics: pnl snapshot wrote %d bucket(s)", n)
+		}
+	}
+	snap()
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			snap()
+		}
+	}
+}

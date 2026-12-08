@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"exchange/internal/db"
 	"exchange/pkg/decimal"
 )
 
@@ -106,55 +107,52 @@ func (s *PgxStore) AccountMeta(ctx context.Context, accountID int64) (*AccountMe
 // pamm_pools row inserted atomically.
 func (s *PgxStore) CreatePool(ctx context.Context, managerAccountID int64,
 	name, currency string, minInvestment decimal.Decimal) (*Pool, error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return nil, errorf(CodeInternalError, "begin tx: %v", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	var p Pool
+	err := db.InSerializableTx(ctx, s.pool, func(tx pgx.Tx) error {
+		mgr, err := accountMetaTx(ctx, tx, managerAccountID, true)
+		if err != nil {
+			return err
+		}
+		if mgr.Status != "ACTIVE" {
+			return errorf(CodeForbidden,
+				"manager account %d is %s — pools require an ACTIVE manager",
+				managerAccountID, mgr.Status)
+		}
+		if mgr.ParentID != nil {
+			return errorf(CodeForbidden,
+				"pool manager %d is itself a sub-account (one level only)", managerAccountID)
+		}
 
-	mgr, err := accountMetaTx(ctx, tx, managerAccountID, true)
+		var poolAcctID int64
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO accounts (user_id, account_type, kyc_tier, parent_account_id, fee_tier_id)
+			VALUES ($1, 'MARGIN', $2, $3, COALESCE(
+			    (SELECT fee_tier_id FROM accounts WHERE id=$3),
+			    (SELECT id FROM fee_tiers WHERE tier_name='STANDARD'),
+			    (SELECT id FROM fee_tiers ORDER BY id LIMIT 1)))
+			RETURNING id`,
+			mgr.UserID, mgr.KycTier, managerAccountID).Scan(&poolAcctID); err != nil {
+			return errorf(CodeInternalError, "create pool account: %v", err)
+		}
+
+		err = tx.QueryRow(ctx, `
+			INSERT INTO pamm_pools
+			    (manager_account_id, pool_account_id, name, currency, min_investment)
+			VALUES ($1, $2, $3, $4, $5)
+			RETURNING pool_id, created_at`,
+			managerAccountID, poolAcctID, name, currency, minInvestment.String()).
+			Scan(&p.PoolID, &p.CreatedAt)
+		if err != nil {
+			return errorf(CodeInternalError, "create pool: %v", err)
+		}
+		p.ManagerAccountID = managerAccountID
+		p.PoolAccountID = poolAcctID
+		p.Name, p.Currency, p.MinInvestment, p.Status = name, currency, minInvestment, PoolActive
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if mgr.Status != "ACTIVE" {
-		return nil, errorf(CodeForbidden,
-			"manager account %d is %s — pools require an ACTIVE manager",
-			managerAccountID, mgr.Status)
-	}
-	if mgr.ParentID != nil {
-		return nil, errorf(CodeForbidden,
-			"pool manager %d is itself a sub-account (one level only)", managerAccountID)
-	}
-
-	var poolAcctID int64
-	if err := tx.QueryRow(ctx, `
-		INSERT INTO accounts (user_id, account_type, kyc_tier, parent_account_id, fee_tier_id)
-		VALUES ($1, 'MARGIN', $2, $3, COALESCE(
-		    (SELECT fee_tier_id FROM accounts WHERE id=$3),
-		    (SELECT id FROM fee_tiers WHERE tier_name='STANDARD'),
-		    (SELECT id FROM fee_tiers ORDER BY id LIMIT 1)))
-		RETURNING id`,
-		mgr.UserID, mgr.KycTier, managerAccountID).Scan(&poolAcctID); err != nil {
-		return nil, errorf(CodeInternalError, "create pool account: %v", err)
-	}
-
-	var p Pool
-	err = tx.QueryRow(ctx, `
-		INSERT INTO pamm_pools
-		    (manager_account_id, pool_account_id, name, currency, min_investment)
-		VALUES ($1, $2, $3, $4, $5)
-		RETURNING pool_id, created_at`,
-		managerAccountID, poolAcctID, name, currency, minInvestment.String()).
-		Scan(&p.PoolID, &p.CreatedAt)
-	if err != nil {
-		return nil, errorf(CodeInternalError, "create pool: %v", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, errorf(CodeInternalError, "commit pool: %v", err)
-	}
-	p.ManagerAccountID = managerAccountID
-	p.PoolAccountID = poolAcctID
-	p.Name, p.Currency, p.MinInvestment, p.Status = name, currency, minInvestment, PoolActive
 	return &p, nil
 }
 

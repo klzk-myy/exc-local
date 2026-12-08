@@ -37,6 +37,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 
+	"exchange/internal/db"
 	excerrors "exchange/pkg/errors"
 )
 
@@ -632,20 +633,12 @@ func scanObligations(rows pgx.Rows) ([]NettingObligation, error) {
 	return out, rows.Err()
 }
 
-// InTx runs fn inside a SERIALIZABLE transaction.
+// InTx runs fn inside a SERIALIZABLE transaction, retrying the whole
+// transaction on retryable conflicts (spec §5.40).
 func (s *PgxNettingStore) InTx(ctx context.Context, fn func(ctx context.Context, tx NettingTx) error) error {
-	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return fmt.Errorf("netting tx begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(ctx, pgxNettingTx{store: s, tx: tx}); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("netting tx commit: %w", err)
-	}
-	return nil
+	return db.InSerializableTx(ctx, s.Pool, func(tx pgx.Tx) error {
+		return fn(ctx, pgxNettingTx{store: s, tx: tx})
+	})
 }
 
 // Batch loads one row.

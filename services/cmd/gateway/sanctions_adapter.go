@@ -30,13 +30,25 @@ type repairResubmitter struct {
 	clients map[regreport.Destination]compliance.VendorClient
 }
 
+// endpointUnconfigured is the typed "no vendor client" signal: the
+// resubmit loop stores its code on the row, which (a) re-arms the
+// dispatcher's parked-row spam guard and (b) drops the row out of the
+// transient-retry claim set — a missing client is a configuration
+// fault, not a wire failure worth burning the 2h repair budget on.
+type endpointUnconfigured struct{ dest string }
+
+func (e endpointUnconfigured) Error() string {
+	return fmt.Sprintf("no vendor client for %s", e.dest)
+}
+func (e endpointUnconfigured) ErrorCode() string { return "ENDPOINT_UNCONFIGURED" }
+
 // Submit implements compliance.Resubmitter.
 func (r repairResubmitter) Submit(ctx context.Context,
 	s compliance.RepairSubmission) (string, error) {
 	dest := regreport.Destination(s.DestinationType)
 	client, ok := r.clients[dest]
 	if !ok || client == nil {
-		return "", fmt.Errorf("no vendor client for %s", s.DestinationType)
+		return "", endpointUnconfigured{dest: s.DestinationType}
 	}
 	var subID, eventID int64
 	if s.ReportSubmissionID != nil {

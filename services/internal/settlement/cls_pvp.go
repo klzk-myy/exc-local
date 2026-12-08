@@ -41,6 +41,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 
+	"exchange/internal/db"
 	"exchange/internal/ledger"
 	excerrors "exchange/pkg/errors"
 )
@@ -1242,20 +1243,12 @@ func (s *PgxClsStore) NettingAgreementExists(ctx context.Context, accountID int6
 	return ok, err
 }
 
-// InTx runs fn inside a SERIALIZABLE transaction.
+// InTx runs fn inside a SERIALIZABLE transaction, retrying the whole
+// transaction on retryable conflicts (spec §5.40).
 func (s *PgxClsStore) InTx(ctx context.Context, fn func(ctx context.Context, tx ClsTx) error) error {
-	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return fmt.Errorf("cls tx begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(ctx, pgxClsTx{tx}); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("cls tx commit: %w", err)
-	}
-	return nil
+	return db.InSerializableTx(ctx, s.Pool, func(tx pgx.Tx) error {
+		return fn(ctx, pgxClsTx{tx})
+	})
 }
 
 const clsSelect = `

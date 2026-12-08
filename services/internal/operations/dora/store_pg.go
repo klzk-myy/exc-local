@@ -14,6 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"exchange/internal/db"
 )
 
 // PgxStore implements Store over pgx.
@@ -22,20 +24,12 @@ type PgxStore struct{ Pool *pgxpool.Pool }
 // NewPgxStore wires the store.
 func NewPgxStore(pool *pgxpool.Pool) *PgxStore { return &PgxStore{Pool: pool} }
 
-// InTx runs fn in a SERIALIZABLE transaction (ClsStore convention).
+// InTx runs fn in a SERIALIZABLE transaction (ClsStore convention),
+// retrying the whole transaction on §5.40 retryable conflicts.
 func (s *PgxStore) InTx(ctx context.Context, fn func(ctx context.Context, tx Tx) error) error {
-	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return fmt.Errorf("dora tx begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(ctx, pgxDoraTx{tx}); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("dora tx commit: %w", err)
-	}
-	return nil
+	return db.InSerializableTx(ctx, s.Pool, func(tx pgx.Tx) error {
+		return fn(ctx, pgxDoraTx{tx})
+	})
 }
 
 const incidentCols = `id, ref, severity, material, status, title, classification,

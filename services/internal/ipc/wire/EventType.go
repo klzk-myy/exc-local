@@ -19,6 +19,7 @@ const (
 	EventTypeL3OrderEvent EventType = 9
 	EventTypeBasketSubmit EventType = 10
 	EventTypeBasketResult EventType = 11
+	EventTypeOrderAck     EventType = 12
 )
 
 var EnumNamesEventType = map[EventType]string{
@@ -34,6 +35,7 @@ var EnumNamesEventType = map[EventType]string{
 	EventTypeL3OrderEvent: "L3OrderEvent",
 	EventTypeBasketSubmit: "BasketSubmit",
 	EventTypeBasketResult: "BasketResult",
+	EventTypeOrderAck:     "OrderAck",
 }
 
 var EnumValuesEventType = map[string]EventType{
@@ -49,6 +51,7 @@ var EnumValuesEventType = map[string]EventType{
 	"L3OrderEvent": EventTypeL3OrderEvent,
 	"BasketSubmit": EventTypeBasketSubmit,
 	"BasketResult": EventTypeBasketResult,
+	"OrderAck":     EventTypeOrderAck,
 }
 
 func (v EventType) String() string {

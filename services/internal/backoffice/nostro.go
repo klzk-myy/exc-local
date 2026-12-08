@@ -36,6 +36,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"exchange/internal/db"
 	"exchange/pkg/decimal"
 	excerrors "exchange/pkg/errors"
 )
@@ -563,18 +564,9 @@ func (s *PgNostroStore) MovementForInstruction(ctx context.Context, instructionI
 }
 
 func (s *PgNostroStore) InTx(ctx context.Context, fn func(ctx context.Context, tx NostroTx) error) error {
-	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return fmt.Errorf("backoffice tx begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(ctx, pgxNostroTx{tx: tx}); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("backoffice tx commit: %w", err)
-	}
-	return nil
+	return db.InSerializableTx(ctx, s.Pool, func(tx pgx.Tx) error {
+		return fn(ctx, pgxNostroTx{tx: tx})
+	})
 }
 
 type pgxNostroTx struct{ tx pgx.Tx }

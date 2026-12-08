@@ -163,7 +163,7 @@ func (s *RTS28Service) GenerateYear(ctx context.Context, year int,
 
 	rows, err := s.ch.Query(ctx, `
 		SELECT instrument_id, maker_account_id, taker_account_id,
-		       aggressor_side, count(), sum(qty)
+		       aggressor_side, count(), toFloat64(sum(qty))
 		  FROM `+"exchange_analytics.trades"+`
 		 WHERE ts >= ? AND ts < ?
 		 GROUP BY instrument_id, maker_account_id, taker_account_id,
@@ -265,7 +265,11 @@ func (s *RTS28Service) GenerateYear(ctx context.Context, year int,
 		if len(catTables) == 0 {
 			continue
 		}
-		raw, _ := json.Marshal(catTables)
+		raw, merr := json.Marshal(catTables)
+		if merr != nil {
+			return nil, excerrors.Wrap("INTERNAL_ERROR",
+				"rts28 categories marshal", merr)
+		}
 		csv := rts28CSV(year, class, catTables)
 		var id int64
 		var ver int
@@ -273,9 +277,9 @@ func (s *RTS28Service) GenerateYear(ctx context.Context, year int,
 			INSERT INTO rts28_reports
 			    (year, instrument_class, version, categories, csv,
 			     generated_by)
-			VALUES ($1,$2,
+			VALUES ($1,$2::varchar,
 			    COALESCE((SELECT max(version) FROM rts28_reports
-			              WHERE year=$1 AND instrument_class=$2),0)+1,
+			              WHERE year=$1 AND instrument_class=$2::varchar),0)+1,
 			    $3,$4,$5)
 			RETURNING id, version`, year, class, raw, csv, actor).
 			Scan(&id, &ver)

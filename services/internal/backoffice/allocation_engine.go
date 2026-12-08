@@ -52,6 +52,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/quickfixgo/quickfix"
 
+	"exchange/internal/db"
 	"exchange/internal/fix"
 	"exchange/internal/ledger"
 	"exchange/pkg/decimal"
@@ -912,23 +913,43 @@ func NewPgAllocStore(pool *pgxpool.Pool, ledgerSvc LedgerTxPoster) (*PgAllocStor
 	return &PgAllocStore{pool: pool, q: pool, ledger: ledgerSvc}, nil
 }
 
-// InTx runs fn inside one SERIALIZABLE transaction.
+// InTx runs fn inside one SERIALIZABLE transaction, serialized by a
+// session-scoped advisory lock held BEFORE BeginTx — same lock-before-BEGIN
+// pattern as audit.AcquireAppendConn: trade_allocation_events' per-group
+// MAX(seq)+1 can read a stale tip under a serializable snapshot pinned
+// before the lock grants, and whole-tx retries alone do not converge under
+// a same-group writer burst. The lock domain is the whole allocation-event
+// surface (per-group keys are not knowable until inside the tx); these are
+// low-frequency administrative writes, so global serialization here is
+// cheap. The retry ladder (spec §5.40) still covers residual conflicts.
 func (s *PgAllocStore) InTx(ctx context.Context, fn func(ctx context.Context, tx AllocationTx) error) error {
 	if s.pool == nil {
 		return excerrors.New(CodeServiceDegraded, "backoffice: InTx on tx-scoped store")
 	}
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	conn, release, err := db.AcquireSessionLockText(ctx, s.pool, "backoffice.alloc_events")
 	if err != nil {
-		return excerrors.Wrap("INTERNAL_ERROR", "begin tx", err)
+		return excerrors.Wrap("INTERNAL_ERROR", "acquire alloc-events lock", err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(ctx, &PgAllocStore{q: tx, ledger: s.ledger}); err != nil {
-		return err
+	defer release()
+	var lastErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		if err != nil {
+			return excerrors.Wrap("INTERNAL_ERROR", "begin tx", err)
+		}
+		if err = fn(ctx, &PgAllocStore{q: tx, ledger: s.ledger}); err == nil {
+			if err = tx.Commit(ctx); err == nil {
+				return nil
+			}
+		}
+		_ = tx.Rollback(ctx)
+		lastErr = err
+		if !db.IsRetryableConflict(err) {
+			return err
+		}
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return excerrors.Wrap("INTERNAL_ERROR", "commit", err)
-	}
-	return nil
+	return excerrors.Wrap("TRANSACTION_CONFLICT_RETRY_EXHAUSTED",
+		"backoffice allocation transaction failed after 3 attempts", lastErr)
 }
 
 // ---------------------------------------------------------------------------

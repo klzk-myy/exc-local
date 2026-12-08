@@ -36,6 +36,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 
+	"exchange/internal/db"
 	excerrors "exchange/pkg/errors"
 )
 
@@ -942,20 +943,12 @@ func (s *PgxStatementStore) ListEntries(ctx context.Context, statementID int64) 
 	return out, rows.Err()
 }
 
-// InTx runs fn inside a SERIALIZABLE transaction.
+// InTx runs fn inside one SERIALIZABLE transaction, retrying the whole
+// transaction on retryable conflicts (max 3 attempts per spec §5.40).
 func (s *PgxStatementStore) InTx(ctx context.Context, fn func(ctx context.Context, tx StatementTx) error) error {
-	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return fmt.Errorf("statement tx begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(ctx, pgxStatementTx{tx}); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("statement tx commit: %w", err)
-	}
-	return nil
+	return db.InSerializableTx(ctx, s.Pool, func(tx pgx.Tx) error {
+		return fn(ctx, pgxStatementTx{tx})
+	})
 }
 
 type pgxStatementTx struct{ tx pgx.Tx }

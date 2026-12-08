@@ -244,9 +244,29 @@ func (s *PgxRollStore) run(ctx context.Context, iso pgx.TxIsoLevel, fn func(cont
 	if tries <= 0 {
 		tries = 3
 	}
+	// SERIALIZABLE (write) paths carry audit.Append links — hold the
+	// session-scoped append lock before BEGIN so the tx snapshot cannot
+	// predate a competing append's commit (audit.AcquireAppendConn).
+	// ReadCommitted (ReadTx) paths stay pool-fast-pathed.
+	var conn *pgxpool.Conn
+	var release func()
+	if iso == pgx.Serializable {
+		var err error
+		conn, release, err = audit.AcquireAppendConn(ctx, s.Pool)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	var lastErr error
 	for attempt := 0; attempt < tries; attempt++ {
-		tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: iso})
+		var tx pgx.Tx
+		var err error
+		if conn != nil {
+			tx, err = conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: iso})
+		} else {
+			tx, err = s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: iso})
+		}
 		if err != nil {
 			return fmt.Errorf("roll tx begin: %w", err)
 		}

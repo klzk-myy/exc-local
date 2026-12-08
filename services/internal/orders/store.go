@@ -981,6 +981,11 @@ func (s *PgStore) applyReadModelOps(ctx context.Context, ops []readModelOp,
 		switch op.kind {
 		case readModelOpFill:
 			b.Queue(applyFillSQL, op.orderID, op.qty.String(), op.price.String())
+		case readModelOpAck:
+			// Submit-ack: PENDING→ACTIVE only — status-guarded like
+			// MarkActive, so a terminal row ignores a stale/divergent ack.
+			b.Queue(`UPDATE orders SET status='ACTIVE', updated_at=now()
+				WHERE id=$1 AND status IN ('PENDING','RESERVED')`, op.orderID)
 		case readModelOpCancelReason:
 			status := "CANCELLED"
 			if op.reason == CancelReasonExpired {

@@ -68,6 +68,7 @@ import (
 	excnats "exchange/internal/nats"
 	"exchange/internal/oracle"
 	"exchange/internal/oracle/rates"
+	"exchange/internal/options"
 	"exchange/internal/ws"
 	"exchange/pkg/decimal"
 )
@@ -104,13 +105,21 @@ type streamProducers struct {
 // greeksInputSource resolves the per-underlying market inputs from the
 // shared Redis seams — the oracle mark (oracle:mark:{sym}) and the
 // Task 19.5.3.5 discount curves (curve:{ccy}). The VolFunc seam stays
-// unwired: no IV-surface publisher exists yet, and the feed's contract
-// freezes a contract frame (stale:true) rather than substitute a
-// guessed vol. Curve misses degrade identically — MarketFromCurves
-// re-validates completeness before a single greek is computed.
+// unwired by default: no IV-surface publisher exists yet, and the
+// feed's contract freezes a contract frame (stale:true) rather than
+// substitute a guessed vol. Curve misses degrade identically —
+// MarketFromCurves re-validates completeness before a single greek is
+// computed.
+//
+// EXC_MARKETDATA_GREEKS_ATM_VOL is the explicit opt-out: an
+// operator-pinned annualized ATM vol (decimal fraction, e.g. "0.08")
+// binds the IVSurface's SurfaceATMOnly rung — a documented,
+// audit-visible source mode, not a guess. Unset → Vol stays nil and
+// every frame freezes exactly as before.
 type greeksInputSource struct {
 	marks  *oracle.Provider
 	curves *rates.Store
+	vol    *options.IVSurface // nil → frames freeze (missing-vol contract)
 }
 
 func (s greeksInputSource) Snapshot(ctx context.Context,
@@ -131,13 +140,22 @@ func (s greeksInputSource) Snapshot(ctx context.Context,
 	if c, cerr := s.curves.GetCurve(ctx, quote); cerr == nil {
 		qc = c
 	}
-	return marketdata.GreeksInput{
+	in := marketdata.GreeksInput{
 		Mark:   mv.Price.InexactFloat64(),
 		MarkAt: mv.ValidAt,
 		Stale:  mv.Stale,
 		Base:   bc,
 		Quote:  qc,
-	}, nil
+	}
+	if s.vol != nil {
+		// IVSurface.Vol(T, strike) — the feed's VolFunc takes
+		// (strike, tYears); the adapter swaps argument order.
+		surf := s.vol
+		in.Vol = func(strike, tYears float64) (float64, error) {
+			return surf.Vol(tYears, strike)
+		}
+	}
+	return in, nil
 }
 
 // msgToByteSource drops the routing subject — WireL3Source consumes
@@ -425,11 +443,33 @@ func startStreamProducers(ctx context.Context, cfg *config.Config,
 	sp.Stats = marketdata.NewStatsProducer(
 		marketdata.StatsProducerConfig{Logger: log}, srcFor("stats"), srv.Publish)
 
+	// One CH conn feeds the block-tape sink AND the greeks sink below —
+	// without it blockTrades@ emits to WS but block_trades_tape never
+	// sees a row (the sink seam was never wired).
+	var ch analytics.Conn
+	if c, derr := analytics.Dial(ctx, analytics.ConfigFromEnv()); derr != nil {
+		log.Error("marketdata: clickhouse unavailable — tape/greeks sinks idle",
+			"err", derr)
+	} else {
+		ch = c
+		prev := sp.closeNATS
+		sp.closeNATS = func() {
+			_ = ch.Close()
+			if prev != nil {
+				prev()
+			}
+		}
+	}
+
 	blockDelay, _ := time.ParseDuration(envOr("EXC_MARKETDATA_BLOCK_DELAY", ""))
 	blockMin, _ := decimal.NewFromString(envOr("EXC_MARKETDATA_BLOCK_MIN_USD", ""))
-	sp.Blocks = marketdata.NewBlockTapeProducer(marketdata.BlockTapeProducerConfig{
+	bcfg := marketdata.BlockTapeProducerConfig{
 		Logger: log, Delay: blockDelay, ThresholdUSD: blockMin,
-	}, srcFor("blocks"), srv.Publish)
+	}
+	if ch != nil {
+		bcfg.Sink = marketdata.NewBlockTapeStore(ch)
+	}
+	sp.Blocks = marketdata.NewBlockTapeProducer(bcfg, srcFor("blocks"), srv.Publish)
 
 	// --- BBO + full-depth (delta tap) ---------------------------------
 	// The raw pre-conflation stream feeds both the BBO conflator input
@@ -576,22 +616,31 @@ func startStreamProducers(ctx context.Context, cfg *config.Config,
 		if posPool != nil {
 			gcfg.Contracts = marketdata.NewPgxOptionSeriesSource(posPool)
 		}
-		gcfg.Inputs = greeksInputSource{
+		inputs := greeksInputSource{
 			marks:  oracle.NewProvider(rdb),
 			curves: rates.NewStore(rdb),
 		}
-		if ch, derr := analytics.Dial(ctx, analytics.ConfigFromEnv()); derr != nil {
-			log.Error("marketdata: clickhouse unavailable — greeks history sink idle",
-				"err", derr)
-		} else {
-			gcfg.Sink = marketdata.NewCHGreeksStore(ch)
-			prev := sp.closeNATS
-			sp.closeNATS = func() {
-				_ = ch.Close()
-				if prev != nil {
-					prev()
-				}
+		if v := strings.TrimSpace(envOr("EXC_MARKETDATA_GREEKS_ATM_VOL", "")); v != "" {
+			atm, perr := strconv.ParseFloat(v, 64)
+			if perr != nil || atm <= 0 {
+				log.Error("marketdata: EXC_MARKETDATA_GREEKS_ATM_VOL invalid — frames freeze",
+					"value", v, "err", perr)
+			} else if surf, berr := options.BuildIVSurface(options.SurfaceBuildInput{
+				HasATM: true, ATMVol: atm,
+			}); berr != nil {
+				log.Error("marketdata: greeks ATM surface build failed — frames freeze",
+					"err", berr)
+			} else {
+				inputs.vol = surf
+				log.Info("marketdata: greeks vol bound to pinned ATM surface",
+					"atm_vol", v, "source", surf.Source())
 			}
+		}
+		gcfg.Inputs = inputs
+		if ch != nil {
+			gcfg.Sink = marketdata.NewCHGreeksStore(ch)
+		} else {
+			log.Error("marketdata: clickhouse unavailable — greeks history sink idle")
 		}
 		if nc, nerr := connectNATS(ctx, cfg, log); nerr != nil {
 			log.Error("marketdata: nats unavailable — greeks republish idle",

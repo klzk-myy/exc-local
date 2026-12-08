@@ -24,6 +24,8 @@ import (
 	"fmt"
 	"time"
 
+	"exchange/internal/db"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
@@ -207,60 +209,57 @@ func (s *Store) List(ctx context.Context, status string, limit int) ([]Window, e
 // call must land inside ApprovalWindow (15m) of creation — both enforced
 // here as defense-in-depth on top of the DB CHECKs.
 func (s *Store) Approve(ctx context.Context, windowID, approverID int64) (*Window, error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return nil, fmt.Errorf("promos: approve tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	err := db.InSerializableTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var w Window
+		var maker, taker *decimal.Decimal
+		err := tx.QueryRow(ctx,
+			`SELECT `+windowCols+` FROM fee_promo_windows WHERE id=$1 FOR UPDATE`,
+			windowID).Scan(&w.ID, &w.FeeTierID, &maker, &taker, &w.EndsAt,
+			&w.Status, &w.CreatedBy, &w.ApprovedBy, &w.ApprovedAt, &w.Note,
+			&w.CreatedAt, &w.UpdatedAt)
+		if err == pgx.ErrNoRows {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("promos: approve read: %w", err)
+		}
+		if w.Status != StatusPending {
+			return ErrNotPending
+		}
+		if w.CreatedBy == approverID {
+			return ErrFourEyes
+		}
+		if s.now().Sub(w.CreatedAt) > ApprovalWindow {
+			return ErrTooLate
+		}
+		if !w.EndsAt.After(s.now()) {
+			return ErrBadWindow
+		}
 
-	var w Window
-	var maker, taker *decimal.Decimal
-	err = tx.QueryRow(ctx,
-		`SELECT `+windowCols+` FROM fee_promo_windows WHERE id=$1 FOR UPDATE`,
-		windowID).Scan(&w.ID, &w.FeeTierID, &maker, &taker, &w.EndsAt,
-		&w.Status, &w.CreatedBy, &w.ApprovedBy, &w.ApprovedAt, &w.Note,
-		&w.CreatedAt, &w.UpdatedAt)
-	if err == pgx.ErrNoRows {
-		return nil, ErrNotFound
-	}
+		tag, err := tx.Exec(ctx,
+			`UPDATE fee_tiers
+			    SET promo_until     = $2,
+			        promo_maker_bps = COALESCE($3, promo_maker_bps),
+			        promo_taker_bps = COALESCE($4, promo_taker_bps)
+			  WHERE id = $1`,
+			w.FeeTierID, w.EndsAt, maker, taker)
+		if err != nil {
+			return fmt.Errorf("promos: apply to tier: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrTierMissing
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE fee_promo_windows
+			    SET status=$2, approved_by=$3, approved_at=$4, updated_at=now()
+			  WHERE id=$1`,
+			windowID, StatusApplied, approverID, s.now().UTC()); err != nil {
+			return fmt.Errorf("promos: mark applied: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("promos: approve read: %w", err)
-	}
-	if w.Status != StatusPending {
-		return nil, ErrNotPending
-	}
-	if w.CreatedBy == approverID {
-		return nil, ErrFourEyes
-	}
-	if s.now().Sub(w.CreatedAt) > ApprovalWindow {
-		return nil, ErrTooLate
-	}
-	if !w.EndsAt.After(s.now()) {
-		return nil, ErrBadWindow
-	}
-
-	tag, err := tx.Exec(ctx,
-		`UPDATE fee_tiers
-		    SET promo_until     = $2,
-		        promo_maker_bps = COALESCE($3, promo_maker_bps),
-		        promo_taker_bps = COALESCE($4, promo_taker_bps)
-		  WHERE id = $1`,
-		w.FeeTierID, w.EndsAt, maker, taker)
-	if err != nil {
-		return nil, fmt.Errorf("promos: apply to tier: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return nil, ErrTierMissing
-	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE fee_promo_windows
-		    SET status=$2, approved_by=$3, approved_at=$4, updated_at=now()
-		  WHERE id=$1`,
-		windowID, StatusApplied, approverID, s.now().UTC()); err != nil {
-		return nil, fmt.Errorf("promos: mark applied: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("promos: approve commit: %w", err)
+		return nil, err
 	}
 	return s.Get(ctx, windowID)
 }

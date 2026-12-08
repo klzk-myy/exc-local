@@ -10,7 +10,9 @@
 /devs3
 /exchange
 /fix
+/fixsbe
 /gateway
+/jobdrill
 /marketdata
 /natsctl
 /openapi-gen
@@ -24,12 +26,18 @@
 /route-dump
 /s3-market-data-exporter
 /secretdrill
+/seedadmin
+/seeddev
 /sentinel_exporter
 /settlement
 /snapshot_builder
 /swapdrill
+/walcheck
+/walprobe
 /wal-recovery
 /watchdogd
+/wsgreeks
+/xshardrelay
 /bin/
 
 # Local config override — copy config.example.yaml

@@ -466,16 +466,32 @@ type pendingCancel struct {
 	succeeded atomic.Bool
 }
 
+// pendingSubmit tracks an in-flight order submit awaiting the engine's
+// admission verdict (submit-ack gate, spec §27). The out-ring resolves it
+// on the FIRST of: OrderAck (accepted — WAL-committed past every gate),
+// OrderCancel echo (rejected — unsolicited terminal notice), or a
+// TradeFill leg naming it (accepted and already matching). done closes
+// once; accepted records the verdict; walSeq carries the ORDER_NEW
+// journal seq the engine proved on ack.
+type pendingSubmit struct {
+	orderID  uint64
+	done     chan struct{}
+	accepted atomic.Bool
+	walSeq   atomic.Uint64
+}
+
 // pendingConfirms is the correlation registry between dispatched
-// cancels and the out-ring consumer. Registration MUST precede Send —
-// the echo may land faster than the register call otherwise.
+// cancels/submits and the out-ring consumer. Registration MUST precede
+// Send — the echo may land faster than the register call otherwise.
 type pendingConfirms struct {
-	mu sync.Mutex
-	m  map[uint64]*pendingCancel
+	mu      sync.Mutex
+	m       map[uint64]*pendingCancel
+	submits map[uint64]*pendingSubmit
 }
 
 func newPendingConfirms() *pendingConfirms {
-	return &pendingConfirms{m: make(map[uint64]*pendingCancel)}
+	return &pendingConfirms{m: make(map[uint64]*pendingCancel),
+		submits: make(map[uint64]*pendingSubmit)}
 }
 
 // register installs the wait channel; caller must deregister on return.
@@ -494,16 +510,68 @@ func (p *pendingConfirms) deregister(orderID uint64) {
 }
 
 // resolve is called by the consumer when an outbound OrderCancel names
-// an order we are waiting on.
+// an order we are waiting on. First resolution wins — the entry is
+// removed under the mutex, so exactly one echo can ever close done; a
+// second echo for the same order (engine expiry racing a user cancel)
+// finds nothing and is a terminal read-model event only. The waiter's
+// deferred deregister is then a harmless delete of an absent key.
 func (p *pendingConfirms) resolve(orderID uint64) bool {
 	p.mu.Lock()
 	pc, ok := p.m[orderID]
+	if ok {
+		delete(p.m, orderID)
+	}
 	p.mu.Unlock()
 	if !ok {
 		return false
 	}
 	pc.succeeded.Store(true)
 	close(pc.done)
+	return true
+}
+
+// registerSubmit installs the submit wait channel; caller must
+// deregisterSubmit on return.
+func (p *pendingConfirms) registerSubmit(orderID uint64) *pendingSubmit {
+	ps := &pendingSubmit{orderID: orderID, done: make(chan struct{})}
+	p.mu.Lock()
+	p.submits[orderID] = ps
+	p.mu.Unlock()
+	return ps
+}
+
+func (p *pendingConfirms) deregisterSubmit(orderID uint64) {
+	p.mu.Lock()
+	delete(p.submits, orderID)
+	p.mu.Unlock()
+}
+
+// resolveSubmit is called by the consumer on the first engine verdict
+// for a pending submit: OrderAck/TradeFill pass accepted=true (the ack's
+// walSeq is carried for diagnostics), an OrderCancel echo passes false
+// (admission reject). First resolution wins — the entry is removed under
+// the mutex, so exactly one verdict can ever close done. Removal IS the
+// win: a marketable order emits one TradeFill per swept level plus the
+// remainder cancel echo inside a single drain batch, long before the
+// waiter's deferred deregister runs — without first-win removal the
+// second verdict double-closed the channel (panic swallowed by the
+// consumer decode guard as a fake malformed frame) and clobbered
+// accepted true->false, surfacing a filled order as ORDER_REJECTED. Late
+// events find no entry and stay terminal read-model events only.
+func (p *pendingConfirms) resolveSubmit(orderID uint64, accepted bool,
+	walSeq uint64) bool {
+	p.mu.Lock()
+	ps, ok := p.submits[orderID]
+	if ok {
+		delete(p.submits, orderID)
+	}
+	p.mu.Unlock()
+	if !ok {
+		return false
+	}
+	ps.accepted.Store(accepted)
+	ps.walSeq.Store(walSeq)
+	close(ps.done)
 	return true
 }
 
@@ -589,6 +657,7 @@ const (
 	readModelOpFill readModelOpKind = iota
 	readModelOpCancel
 	readModelOpCancelReason
+	readModelOpAck
 )
 
 // readModelOp is one decoded out-ring mutation: a fill fold
@@ -844,6 +913,11 @@ func (c *Consumer) applyOp(ctx context.Context, op readModelOp) {
 	switch op.kind {
 	case readModelOpFill:
 		_ = c.store.ApplyFill(ctx, op.orderID, op.price, op.qty)
+	case readModelOpAck:
+		// Engine admission proof — PENDING→ACTIVE only (MarkActive is
+		// status-guarded, so a terminal row is left alone and a divergent
+		// late ack surfaces through reconciliation, never silently).
+		_ = c.store.MarkActive(ctx, op.orderID)
 	case readModelOpCancelReason:
 		if rs, ok := c.store.(interface {
 			ApplyCancelReason(context.Context, int64, uint8) error
@@ -974,6 +1048,24 @@ func (c *Consumer) collect(payload []byte, ops *[]readModelOp) {
 		}
 		*ops = append(*ops, op)
 		c.pending.resolve(oc.OrderId())
+		// Submit-ack gate: an unsolicited OrderCancel echo reaching a
+		// pending submit is the engine's reject — resolve accepted=false.
+		c.pending.resolveSubmit(oc.OrderId(), false, 0)
+	case wire.EventTypeOrderAck:
+		var t flatbuffers.Table
+		if !ev.Type(&t) {
+			return
+		}
+		oa := &wire.OrderAck{}
+		oa.Init(t.Bytes, t.Pos)
+		// Engine admission proof (ORDER_NEW WAL-committed past all gates).
+		// The read-model op flips PENDING→ACTIVE even when the waiter's
+		// window already closed — a late ack still tells the truth.
+		*ops = append(*ops, readModelOp{
+			kind:    readModelOpAck,
+			orderID: int64(oa.OrderId()),
+		})
+		c.pending.resolveSubmit(oa.OrderId(), true, oa.WalSeq())
 	case wire.EventTypeTradeFill:
 		tf := ipc.EventTradeFill(ev)
 		if tf == nil {
@@ -986,6 +1078,11 @@ func (c *Consumer) collect(payload []byte, ops *[]readModelOp) {
 				price: px, qty: qty},
 			readModelOp{kind: readModelOpFill, orderID: int64(tf.SellOrderId()),
 				price: px, qty: qty})
+		// A fill naming a pending submit is positive proof the order
+		// reached a book — resolve it accepted even if its OrderAck was
+		// dropped (ring backpressure counts drops; fills never lie).
+		c.pending.resolveSubmit(tf.BuyOrderId(), true, 0)
+		c.pending.resolveSubmit(tf.SellOrderId(), true, 0)
 	case wire.EventTypeBasketResult:
 		// Phase-3 Task 4 — terminal cross-shard basket outcome; project the
 		// OptResult onto the migration-283 ledger row when the store

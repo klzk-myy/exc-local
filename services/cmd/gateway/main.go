@@ -940,7 +940,7 @@ func run() error {
 	alPut, alDel := api.AdminIPAllowlist(banAdmin)
 
 	// Wave-3 handler groups (constructed once, mounted via the registry).
-	keyCreate, keyList, keyRevoke := api.DeveloperAPIKeys(keyStore)
+	keyCreate, keyList, keyRevoke := api.DeveloperAPIKeys(keyStore, adminRoleResolver)
 	whRegister, whList, whDisable, whRotate, whDeliveries := api.WebhookHandlers(webhookStore)
 	promoCreate, promoList, promoApprove, promoReject := api.AdminFeePromos(promoStore)
 	depAnnounce, depList := api.AdminDeprecations(depStore)
@@ -1976,6 +1976,30 @@ func run() error {
 			log.Info("statements generated", "generated", d.Generated,
 				"failed", d.Failed, "monthly", m != nil)
 		})
+	// Task migration 086 / vip_engine.go — VIP tier recalculation: runs
+	// just past the 00:00 UTC boundary so the 30-day volume window and
+	// the prior day's equity snapshots are both settled. The USD
+	// converter reads the oracle-published fx:rate:{CCY}USD legs
+	// (RedisUsdConverter — fail-closed on missing legs, matching the
+	// funding conversion contract); the Redis cache warms tier lookups
+	// for the fee path. Per-account failures land in the report, not
+	// the job.
+	vipEng := settlement.NewVipEngine(
+		settlement.NewPgVipStore(pool, &settlement.RedisUsdConverter{Rdb: rdb}),
+		settlement.NewRedisVipCache(rdb), nil)
+	runDailyUTC(sweepCtx, log, "vip-tiers", 5,
+		func(ctx context.Context) {
+			rep, verr := vipEng.RunOnce(ctx)
+			if verr != nil {
+				log.Warn("vip tier recalculation failed", "err", verr)
+				return
+			}
+			if rep != nil {
+				log.Info("vip tiers recalculated", "masters", rep.Masters,
+					"members", rep.Members, "changed", rep.Changed,
+					"errors", len(rep.Errors))
+			}
+		})
 	tbJob := analytics.NewDailyTrialBalanceJob(tbSvc)
 	runDailyUTC(sweepCtx, log, "trial-balance", 15,
 		func(ctx context.Context) {
@@ -2082,6 +2106,12 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("balance service: %w", err)
 	}
+	// Position projection (Phase-13, spec §13.4): positions/position_fills
+	// are the recon wal_vs_pg leg's PG side and the OI/margin source —
+	// apply every committed fill through PositionService post-commit
+	// (rebuildable projection; a miss is an ops alert, not a rollback).
+	balanceSvc.WithPositions(settlement.NewPositionService(
+		settlement.NewPgxPositionStore(pool), nil, 0))
 	settleQueues := make(map[uint16]chan []byte)
 	var fillConsumers []*settlement.FillConsumer
 	var fcWG sync.WaitGroup
@@ -2838,6 +2868,57 @@ func run() error {
 		} else if rsvc, rerr := settlement.NewRolloverService(pool, swapEngine, cal, swapFees, rdb); rerr != nil {
 			log.Warn("session lifecycle: rollover service wiring failed", "err", rerr)
 		} else {
+			// SwapRateIngester refreshes the effective-dated swap_rates
+			// sheet from the oracle's fwd_points:{pair} keyspace
+			// (OracleSwapRateFeed) — bound through RolloverService.SheetPull
+			// so every RunOnce entry path (weekday daemon + Friday-close
+			// session seam) pulls the fresh sheet inside the run lock.
+			swapIngester, ierr := settlement.NewSwapRateIngester(
+				settlement.OracleSwapRateFeed{
+					Rates: rates.NewStore(rdb.Client),
+					Pairs: func(ctx context.Context) ([]string, error) {
+						var out []string
+						rows, qerr := pool.Query(ctx,
+							`SELECT symbol FROM instruments WHERE status='ACTIVE' ORDER BY symbol`)
+						if qerr != nil {
+							return nil, qerr
+						}
+						defer rows.Close()
+						for rows.Next() {
+							var s string
+							if serr := rows.Scan(&s); serr != nil {
+								return nil, serr
+							}
+							out = append(out, s)
+						}
+						return out, rows.Err()
+					},
+				}, swapStore, swapStore, nil)
+			if ierr != nil {
+				log.Warn("session lifecycle: swap-rate ingester unwired — roll uses stored sheet", "err", ierr)
+			} else {
+				rsvc.SheetPull = func(ctx context.Context) error {
+					rep, perr := swapIngester.PullOnce(ctx)
+					if perr != nil {
+						return perr
+					}
+					if rep != nil {
+						log.Info("rollover: swap sheet pulled",
+							"fetched", rep.Fetched, "stored", rep.Stored,
+							"rejected", len(rep.Rejected))
+					}
+					return nil
+				}
+			}
+			// Weekday rollover daemon — fires at each 17:00 ET cutoff
+			// (Mon–Thu accruals the Friday-close session seam does not
+			// reach). rollover_runs dedup + the Redis execution lock make
+			// the seam's own RunOnce call a safe no-op on collision.
+			go func() {
+				if rerr := rsvc.Run(sweepCtx); rerr != nil && sweepCtx.Err() == nil {
+					log.Warn("rollover daemon exited", "err", rerr)
+				}
+			}()
 			rolloverRunner = func(ctx context.Context, now time.Time) (string, error) {
 				rep, rerr := rsvc.RunOnce(ctx, now)
 				return fmt.Sprintf("run=%d rolled=%d skipped=%q errors=%d",
@@ -2912,6 +2993,13 @@ func run() error {
 	// identical (engine ruling R4). The scheduler shares the sweeper
 	// lifecycle; hourly ±10% jitter, interval injectable for tests.
 	reconStore := reconciliation.NewPgStore(pool)
+	// chReconSrc feeds the TRADES category's ch_* legs (check_analytics.go)
+	// — interface-typed so a CH outage yields genuinely-nil, matching the
+	// same typed-nil rule the handlers' fail-closed checks rely on.
+	var chReconSrc reconciliation.ChTradeSource
+	if chConn != nil {
+		chReconSrc = reconciliation.NewChLegs(chConn)
+	}
 	reconEngine, err := reconciliation.NewEngine(reconciliation.Deps{
 		Pool:    pool,
 		Store:   reconStore,
@@ -2919,7 +3007,8 @@ func run() error {
 		Halter:  reconciliation.NewPgHalter(pool, rdb),
 		WalDirs: reconciliationWalDirs(shardMap),
 		Logf:    func(f string, a ...any) { log.Warn(fmt.Sprintf(f, a...)) },
-	}, reconciliation.DefaultCheckers(reconciliation.NewPgLegs(pool), nil, nil))
+	}, reconciliation.DefaultCheckers(reconciliation.NewPgLegs(pool), nil,
+		pgStatementSource{pool: pool}, chReconSrc))
 	if err != nil {
 		return fmt.Errorf("reconciliation engine: %w", err)
 	}
@@ -3031,6 +3120,26 @@ func run() error {
 	if sessErr != nil {
 		return fmt.Errorf("session manager: %w", sessErr)
 	}
+	// §8.2/§8.8: interactive sessions are the admin REST surface's only
+	// credential — the "admin" scope rides the LIVE role binding, so a
+	// suspended/revoked/expired binding clamps the next minted token
+	// (re-armed per access-mint, not just at login).
+	sessMgr.WithScopeAugmenter(func(ctx context.Context, userID string, scopes []string) []string {
+		uid, err := strconv.ParseInt(userID, 10, 64)
+		if err != nil || uid <= 0 {
+			return scopes
+		}
+		role, err := adminRoleResolver(ctx, uid)
+		if err != nil || role == "" {
+			return scopes
+		}
+		for _, s := range scopes {
+			if s == "admin" {
+				return scopes
+			}
+		}
+		return append(scopes, "admin")
+	})
 
 	// ---- Phase-12 Tasks 12.3.1/12.3.2/12.3.3 — registration, TOTP 2FA,
 	//      profile & account API keys ----
@@ -3063,7 +3172,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("2fa service: %w", err)
 	}
-	acctKeyCreate, acctKeyList, acctKeyRevoke := api.AccountAPIKeys(keyStore)
+	acctKeyCreate, acctKeyList, acctKeyRevoke := api.AccountAPIKeys(keyStore, adminRoleResolver)
 
 	// --- Phase-12 Tasks 12.3.7/12.3.8/12.3.9/12.3.12 — account security ---
 	// Login history sink (migration 069) + Redis brute-force lockout

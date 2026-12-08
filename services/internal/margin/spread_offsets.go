@@ -45,6 +45,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"exchange/internal/audit"
+	"exchange/internal/db"
 	"exchange/internal/risk"
 	"exchange/pkg/decimal"
 	excerrors "exchange/pkg/errors"
@@ -525,51 +526,46 @@ func (s *SpreadOffsetService) marginMode(ctx context.Context, accountID int64) (
 // persistDetections reconciles live detections against stored rows for
 // the account.
 func (s *SpreadOffsetService) persistDetections(ctx context.Context, det *SpreadDetection, accountID int64) error {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	for _, sp := range det.Spreads {
-		var shortID *int64
-		if sp.ShortLegID != 0 {
-			shortID = &sp.ShortLegID
+	return db.InSerializableTx(ctx, s.pool, func(tx pgx.Tx) error {
+		for _, sp := range det.Spreads {
+			var shortID *int64
+			if sp.ShortLegID != 0 {
+				shortID = &sp.ShortLegID
+			}
+			_, err := tx.Exec(ctx, `
+				INSERT INTO option_spread_offsets
+				    (spread_id, account_id, instrument_id, order_id, spread_type,
+				     long_position_id, short_position_id, matched_qty,
+				     offset_bps, offset_amount_usd, bound_margin_usd, status)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'APPLIED')
+				ON CONFLICT (spread_id) WHERE status IN ('DETECTED','APPLIED')
+				DO UPDATE SET matched_qty=EXCLUDED.matched_qty,
+				    offset_bps=EXCLUDED.offset_bps,
+				    offset_amount_usd=EXCLUDED.offset_amount_usd,
+				    bound_margin_usd=EXCLUDED.bound_margin_usd,
+				    status='APPLIED', updated_at=now()`,
+				sp.ID, sp.AccountID, sp.InstrumentID, sp.OrderID, sp.Kind,
+				sp.LongLegID, shortID, sp.MatchedQty, sp.OffsetBps,
+				sp.OffsetUSD, sp.BoundMarginUSD)
+			if err != nil {
+				return err
+			}
 		}
-		_, err := tx.Exec(ctx, `
-			INSERT INTO option_spread_offsets
-			    (spread_id, account_id, instrument_id, order_id, spread_type,
-			     long_position_id, short_position_id, matched_qty,
-			     offset_bps, offset_amount_usd, bound_margin_usd, status)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'APPLIED')
-			ON CONFLICT (spread_id) WHERE status IN ('DETECTED','APPLIED')
-			DO UPDATE SET matched_qty=EXCLUDED.matched_qty,
-			    offset_bps=EXCLUDED.offset_bps,
-			    offset_amount_usd=EXCLUDED.offset_amount_usd,
-			    bound_margin_usd=EXCLUDED.bound_margin_usd,
-			    status='APPLIED', updated_at=now()`,
-			sp.ID, sp.AccountID, sp.InstrumentID, sp.OrderID, sp.Kind,
-			sp.LongLegID, shortID, sp.MatchedQty, sp.OffsetBps,
-			sp.OffsetUSD, sp.BoundMarginUSD)
-		if err != nil {
-			return err
+		// Spreads no longer detected → BROKEN (legs closed/flattened).
+		live := make([]string, 0, len(det.Spreads))
+		for _, sp := range det.Spreads {
+			live = append(live, sp.ID)
 		}
-	}
-	// Spreads no longer detected → BROKEN (legs closed/flattened).
-	live := make([]string, 0, len(det.Spreads))
-	for _, sp := range det.Spreads {
-		live = append(live, sp.ID)
-	}
-	q := `UPDATE option_spread_offsets SET status='BROKEN', updated_at=now()
-	      WHERE account_id=$1 AND status IN ('DETECTED','APPLIED')`
-	if len(live) == 0 {
-		_, err = tx.Exec(ctx, q, accountID)
-	} else {
-		_, err = tx.Exec(ctx, q+` AND spread_id <> ALL($2)`, accountID, live)
-	}
-	if err != nil {
+		q := `UPDATE option_spread_offsets SET status='BROKEN', updated_at=now()
+		      WHERE account_id=$1 AND status IN ('DETECTED','APPLIED')`
+		var err error
+		if len(live) == 0 {
+			_, err = tx.Exec(ctx, q, accountID)
+		} else {
+			_, err = tx.Exec(ctx, q+` AND spread_id <> ALL($2)`, accountID, live)
+		}
 		return err
-	}
-	return tx.Commit(ctx)
+	})
 }
 
 // LiveOffsets returns the account's applied spreads — the feed the IM
@@ -685,7 +681,15 @@ func (s *SpreadOffsetService) Approve(ctx context.Context, id int64, approvedBy 
 	if approvedBy == "" {
 		return excerrors.New(CodeSpreadOffsetParamInvalid, "approved_by required")
 	}
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	// appendAuditTx below chains an audit row in this tx — hold the
+	// session-scoped append lock before BEGIN so the serializable
+	// snapshot sees every committed append (audit.AcquireAppendConn).
+	conn, release, err := audit.AcquireAppendConn(ctx, s.pool)
+	if err != nil {
+		return err
+	}
+	defer release()
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
 		return err
 	}

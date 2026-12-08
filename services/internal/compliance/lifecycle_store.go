@@ -15,9 +15,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"exchange/internal/admin"
+	"exchange/internal/audit"
+	"exchange/internal/db"
 	excerrors "exchange/pkg/errors"
 )
 
@@ -25,22 +26,20 @@ import (
 // Shared retry ladder (same SQLSTATE set as admin.LogAuto — spec §5.40)
 // ---------------------------------------------------------------------------
 
-var lifecycleRetryable = map[string]bool{"23505": true, "40001": true, "40P01": true}
-
-func lifecycleIsRetryable(err error) bool {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return lifecycleRetryable[pgErr.Code]
-	}
-	return false
-}
-
 // inTx runs fn inside a serializable transaction, retrying the whole
-// transaction on retryable conflicts (max 3 attempts).
+// transaction on retryable conflicts (max 3 attempts). fn bodies append
+// audit-chain links, so the session-scoped append lock is taken before
+// BeginTx (audit.AcquireAppendConn) — the serializable snapshot must not
+// predate a competing append's commit.
 func (s *PgStore) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	conn, release, err := audit.AcquireAppendConn(ctx, s.Pool)
+	if err != nil {
+		return err
+	}
+	defer release()
 	var lastErr error
 	for attempt := 1; attempt <= 3; attempt++ {
-		tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 		if err != nil {
 			return fmt.Errorf("compliance: begin tx: %w", err)
 		}
@@ -51,7 +50,7 @@ func (s *PgStore) inTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 		}
 		_ = tx.Rollback(ctx)
 		lastErr = err
-		if !lifecycleIsRetryable(err) {
+		if !db.IsRetryableConflict(err) {
 			return err
 		}
 	}

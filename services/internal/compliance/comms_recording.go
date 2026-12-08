@@ -339,8 +339,10 @@ func (s *CommsRecordingService) appendRecording(ctx context.Context, a appendArg
 // ---------------------------------------------------------------------------
 
 // Drain claims pending outbox rows and records them. Returns the number
-// recorded; individual failures abort the batch (fail-closed — a dead
-// row retries next sweep because recorded_id stays NULL).
+// recorded; individual failures keep recorded_id NULL so the row retries
+// next sweep (fail-closed — nothing is silently dropped), but do not
+// abort the batch: a permanently-poisoned row must not starve every
+// capture queued behind it. The last failure is returned for logging.
 func (s *CommsRecordingService) Drain(ctx context.Context, limit int) (int, error) {
 	if limit <= 0 {
 		limit = 100
@@ -385,6 +387,7 @@ func (s *CommsRecordingService) Drain(ctx context.Context, limit int) (int, erro
 	}
 
 	n := 0
+	var lastErr error
 	for _, r := range batch {
 		acct := r.acct
 		if acct == nil && r.user != nil {
@@ -399,7 +402,8 @@ func (s *CommsRecordingService) Drain(ctx context.Context, limit int) (int, erro
 		}
 		body, err := json.Marshal(env)
 		if err != nil {
-			return n, fmt.Errorf("comms: drain envelope %d: %w", r.id, err)
+			lastErr = fmt.Errorf("comms: drain envelope %d: %w", r.id, err)
+			continue
 		}
 		rec, err := s.appendRecording(ctx, appendArgs{
 			AccountID: acct, UserID: r.user, Channel: env.Channel,
@@ -407,17 +411,19 @@ func (s *CommsRecordingService) Drain(ctx context.Context, limit int) (int, erro
 			StartedAt: r.happened, EndedAt: r.happened, Body: body,
 		})
 		if err != nil {
-			return n, fmt.Errorf("comms: drain record %s/%d: %w",
+			lastErr = fmt.Errorf("comms: drain record %s/%d: %w",
 				r.source, r.sourceID, err)
+			continue
 		}
 		if _, err := s.pool.Exec(ctx, `
 			UPDATE comms_capture_outbox SET recorded_id=$2, claimed_at=now()
 			 WHERE id=$1`, r.id, rec.RecordingID); err != nil {
-			return n, fmt.Errorf("comms: drain mark %d: %w", r.id, err)
+			lastErr = fmt.Errorf("comms: drain mark %d: %w", r.id, err)
+			continue
 		}
 		n++
 	}
-	return n, nil
+	return n, lastErr
 }
 
 // masterAccountFor resolves a user's primary account (the parent-less

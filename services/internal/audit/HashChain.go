@@ -21,8 +21,16 @@
 // the daily Merkle root, but their payload_hash preimage is recomputable
 // only with the same payload bytes re-supplied through a PayloadProvider.
 //
-// Concurrency: Append serializes tail selection with a transaction-scoped
-// advisory lock; AppendAuto additionally retries the whole transaction on
+// Concurrency: append transactions must hold the chain append lock from
+// BEFORE their BEGIN (AcquireAppendConn). A serializable transaction pins
+// its snapshot at its first data statement, so a lock acquired inside the
+// tx can grant while the tail read still sees a stale tip — the waiter
+// then computes a duplicate sequence_num despite the lock. Holding the
+// session-scoped lock across BEGIN closes that window: no competing
+// append can commit between the grant and the tail read. readTail
+// additionally takes the transaction-scoped lock for READ COMMITTED
+// callers, whose per-statement snapshots already observe committed rows
+// after the grant. AppendAuto retries the whole transaction on
 // SQLSTATE 23505 (sequence_num unique violation) / 40001 / 40P01 per the
 // spec §5.40 retry contract, returning TRANSACTION_CONFLICT_RETRY_EXHAUSTED
 // (HTTP 503 registry code) after maxAttempts.
@@ -32,15 +40,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"exchange/internal/db"
 	excerrors "exchange/pkg/errors"
 )
 
@@ -55,15 +62,6 @@ const maxAttempts = 3
 // empty input. Documented chain convention — every verifier uses the same
 // constant, so a forged genesis row cannot smuggle in a foreign anchor.
 const GenesisPrevHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-
-// retryableSQLSTATEs are the conflict classes worth a whole-transaction
-// retry: unique violation (racing tail append), serialization failure and
-// deadlock per spec §5.40.
-var retryableSQLSTATEs = map[string]bool{
-	"23505": true, // unique_violation (sequence_num)
-	"40001": true, // serialization_failure
-	"40P01": true, // deadlock_detected
-}
 
 // Entry is one audit_hash_chain row as stored.
 type Entry struct {
@@ -194,21 +192,37 @@ func buildEntry(tail *tailRow, tableName string, recordID *int64, action string,
 	}
 }
 
-// isRetryable reports whether err is a Postgres conflict worth a
-// whole-transaction retry (unique violation on sequence_num, serialization
-// failure, deadlock).
-func isRetryable(err error) bool {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return retryableSQLSTATEs[pgErr.Code]
+// AcquireAppendConn checks out a pooled connection and holds the chain
+// append advisory lock at SESSION scope on it, returning the conn plus a
+// release func that unlocks and returns it to the pool. Callers that run
+// Append inside their own SERIALIZABLE transaction must take this BEFORE
+// BeginTx — the tx snapshot pins at its first data statement, so the
+// transaction-scoped lock readTail takes cannot by itself guarantee the
+// tail read observes every committed append (the waiter can acquire the
+// xact lock while its snapshot still predates the competitor's commit,
+// producing duplicate sequence_num retries that exhaust the §5.40
+// budget). Holding the session lock across BEGIN means no competing
+// append can commit between the grant and the tail read.
+//
+// Session advisory locks are reentrant per session — readTail's
+// transaction-scoped lock grants immediately while held. The release func
+// uses a detached context (the caller's ctx may already be done) and
+// destroys the conn on unlock failure, so a lock-holding session can
+// never re-enter the pool.
+func AcquireAppendConn(ctx context.Context, pool *pgxpool.Pool) (*pgxpool.Conn, func(), error) {
+	conn, release, err := db.AcquireSessionLock(ctx, pool, appendLockKey)
+	if err != nil {
+		return nil, nil, err
 	}
-	return false
+	return conn, release, nil
 }
 
 // Append writes one chained audit row inside tx.
 //
 // The caller owns tx (SERIALIZABLE recommended for balance-adjacent audit
-// writes; read-committed suffices under the advisory lock). On a unique
+// writes; read-committed suffices under the advisory lock). SERIALIZABLE
+// callers must begin tx on a conn from AcquireAppendConn — see its doc —
+// or the tail read can still run against a stale snapshot. On a unique
 // violation the transaction is already aborted — the caller must retry the
 // WHOLE tx so the tail is re-read, not just resubmit the INSERT. Appends
 // that must be retried automatically should use AppendAuto.
@@ -251,11 +265,18 @@ func Append(ctx context.Context, tx pgx.Tx, tableName string, recordID *int64, a
 // AppendAuto is the pool-based convenience wrapper: it runs Append in its
 // own SERIALIZABLE transaction and retries the whole transaction on
 // retryable conflicts (max 3 attempts per spec §5.40), then returns
-// TRANSACTION_CONFLICT_RETRY_EXHAUSTED.
+// TRANSACTION_CONFLICT_RETRY_EXHAUSTED. The append lock is held at
+// session scope for the whole retry loop (AcquireAppendConn) so the tail
+// read always observes every committed append.
 func AppendAuto(ctx context.Context, pool *pgxpool.Pool, tableName string, recordID *int64, action string, payload []byte) (Entry, error) {
+	conn, release, err := AcquireAppendConn(ctx, pool)
+	if err != nil {
+		return Entry{}, err
+	}
+	defer release()
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 		if err != nil {
 			return Entry{}, fmt.Errorf("audit: begin tx: %w", err)
 		}
@@ -267,7 +288,7 @@ func AppendAuto(ctx context.Context, pool *pgxpool.Pool, tableName string, recor
 		}
 		_ = tx.Rollback(ctx)
 		lastErr = err
-		if !isRetryable(err) {
+		if !db.IsRetryableConflict(err) {
 			return Entry{}, err
 		}
 	}

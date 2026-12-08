@@ -262,6 +262,20 @@ type BalanceService struct {
 	postedBy string
 	maxTries int
 	backoff  []time.Duration
+	pos      *PositionService // optional — see WithPositions
+}
+
+// WithPositions attaches the position projection — after each committed
+// batch the service applies every trade's buy+sell legs to
+// positions/position_fills via PositionService.ProcessTrade. Positions
+// are a rebuildable projection (the committed trade row + journal stay
+// the source of truth), so they apply post-commit: a failure raises an
+// ops alert and leaves a re-runnable gap, never a settlement rollback.
+// Idempotent: position_fills' (trade_id, account_id) dedup makes fill
+// replay/recovery re-processing a no-op.
+func (s *BalanceService) WithPositions(pos *PositionService) *BalanceService {
+	s.pos = pos
+	return s
 }
 
 // NewBalanceService wires the service. store is required (fail-closed).
@@ -310,6 +324,7 @@ func (s *BalanceService) ProcessFills(ctx context.Context, trades []ResolvedTrad
 	}
 	outcomes, err := s.commitWithRetry(ctx, trades)
 	if err == nil {
+		s.applyPositions(ctx, trades)
 		return outcomes, nil
 	}
 	if isRetryableConflict(err) || len(trades) == 1 {
@@ -319,6 +334,7 @@ func (s *BalanceService) ProcessFills(ctx context.Context, trades []ResolvedTrad
 	if stderrors.As(err, &coded) && coded.Code == ledger.CodeBalanceDispatchFailed {
 		// Committed but not fully dispatched — funds are final; the caller
 		// must resync downstream, never repost the batch.
+		s.applyPositions(ctx, trades)
 		return outcomes, err
 	}
 	// Isolate the poisoned fill: retry each trade as its own batch.
@@ -332,6 +348,7 @@ func (s *BalanceService) ProcessFills(ctx context.Context, trades []ResolvedTrad
 				fmt.Sprintf("trade %d settlement aborted", rt.Fill.TradeID), ferr, rt)
 			continue
 		}
+		s.applyPositions(ctx, []ResolvedTrade{rt})
 		ok = append(ok, o...)
 	}
 	if len(failed) > 0 {
@@ -339,6 +356,26 @@ func (s *BalanceService) ProcessFills(ctx context.Context, trades []ResolvedTrad
 			len(failed), len(trades), failed)
 	}
 	return ok, nil
+}
+
+// applyPositions drives the optional position projection for committed
+// fills — one ProcessTrade per fill, idempotent via the position_fills
+// (trade_id, account_id) dedup. A failure raises a P1 ops alert: the
+// projection is rebuildable from the committed trade + WAL journal, so
+// a miss degrades recon visibility rather than settlement correctness
+// (§2.7 — never silently dropped, never blocking settlement).
+func (s *BalanceService) applyPositions(ctx context.Context, trades []ResolvedTrade) {
+	if s.pos == nil {
+		return
+	}
+	for _, rt := range trades {
+		if _, _, err := s.pos.ProcessTrade(ctx, rt.Fill.TradeID,
+			rt.InstrumentID, rt.BuyerAccountID, rt.SellerAccountID,
+			rt.Fill.Price, rt.Fill.Qty); err != nil {
+			s.alertOps(ctx, SeverityP1, "POSITION_PROJECTION_FAILED",
+				fmt.Sprintf("trade %d position projection failed", rt.Fill.TradeID), err, rt)
+		}
+	}
 }
 
 // commitWithRetry runs commitBatch under the §5.40 conflict-retry
@@ -1119,16 +1156,27 @@ func (r *PgxTradeResolver) ResolveBatch(ctx context.Context, fills []EngineFill)
 // sequence — the "s{shard}-{seq}" Nats-Msg-Id dedup key the bridge
 // publishes under, so re-emission of already-published fills is a
 // stream-level no-op.
+//
+// trades.id is the engine trade id — shard-local and non-unique across
+// WAL epochs (a wiped engine restarts the counter while partitioned
+// trades retains prior-epoch rows under the same id). Joining on id
+// alone returns every epoch's row — including historical rows whose
+// trade_seq is NULL or belongs to a different fill — so the join also
+// pins the commit row by timestamp: processed_trades.processed_at and
+// trades.created_at are both the settlement tx's now(). Rows without a
+// trade_seq can never form a dedup key and are skipped explicitly.
 func (r *PgxTradeResolver) RepublishBacklog(ctx context.Context, shardID int64,
 	lookback time.Duration) ([]BacklogFill, error) {
 	rows, err := r.Pool.Query(ctx, `
 		SELECT pt.trade_id, i.symbol, t.trade_seq, pt.raw_frame
 		  FROM processed_trades pt
 		  JOIN trades t       ON t.id = pt.trade_id
+		                   AND t.created_at = pt.processed_at
 		  JOIN instruments i  ON i.id = t.instrument_id
 		 WHERE pt.shard_id = $1
 		   AND pt.raw_frame IS NOT NULL
 		   AND pt.processed_at > now() - $2::interval
+		   AND t.trade_seq IS NOT NULL
 		 ORDER BY pt.processed_at`, shardID, lookback.String())
 	if err != nil {
 		return nil, fmt.Errorf("republish backlog scan shard %d: %w", shardID, err)

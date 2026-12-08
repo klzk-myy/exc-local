@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"exchange/internal/db"
 	"exchange/pkg/decimal"
 	excerrors "exchange/pkg/errors"
 )
@@ -359,15 +360,9 @@ func (s *PgxRestitutionStore) InTx(ctx context.Context,
 	if s.Pool == nil {
 		return excerrors.New(CodeServiceDegraded, "restitution store not configured")
 	}
-	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return fmt.Errorf("restitution: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(ctx, pgxRestitutionTx{q: tx}, tx); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return db.InSerializableTx(ctx, s.Pool, func(tx pgx.Tx) error {
+		return fn(ctx, pgxRestitutionTx{q: tx}, tx)
+	})
 }
 
 const restitutionCols = `id, settlement_instruction_id, trade_id, prime_broker_id,

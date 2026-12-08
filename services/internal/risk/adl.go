@@ -80,6 +80,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"exchange/internal/accounts"
+	"exchange/internal/db"
 	excredis "exchange/internal/redis"
 	"exchange/pkg/decimal"
 	excerrors "exchange/pkg/errors"
@@ -1005,50 +1006,56 @@ func (s *PgADLStore) ADLDirectiveBySeq(ctx context.Context, seq int64) (*ADLDire
 // row are errors — the report is poison, not something to guess around.
 func (s *PgADLStore) CompleteADLFill(ctx context.Context, r ADLFillReport) (*ADLReconcileResult, error) {
 	res := &ADLReconcileResult{}
-	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	err := db.InSerializableTx(ctx, s.Pool, func(tx pgx.Tx) error {
+		d, err := scanADLDirective(tx.QueryRow(ctx,
+			`SELECT `+adlDirectiveCols+` FROM adl_directives WHERE adl_seq=$1 FOR UPDATE`, r.AdlSeq))
+		if err == pgx.ErrNoRows {
+			return excerrors.New("NOT_FOUND",
+				fmt.Sprintf("adl directive %d not found", r.AdlSeq))
+		}
+		if err != nil {
+			return fmt.Errorf("adl directive %d lock: %w", r.AdlSeq, err)
+		}
+		res.Directive = *d
+		if d.Status == ADLStatusFilled {
+			res.AlreadyReconciled = true
+			return nil // replay — the outbox dedups
+		}
+		if d.Status != ADLStatusQueued && d.Status != ADLStatusDispatched {
+			return fmt.Errorf("adl directive %d in terminal status %s — cannot fill", r.AdlSeq, d.Status)
+		}
+		if r.FilledQty.GreaterThan(d.Qty) {
+			return excerrors.New(CodeInvalidRequest, fmt.Sprintf(
+				"adl fill %d: filled qty %s exceeds directive qty %s",
+				r.AdlSeq, r.FilledQty, d.Qty))
+		}
+		return s.completeADLFillTx(ctx, tx, r, d, res)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("adl fill: begin tx: %w", err)
+		return nil, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	return res, nil
+}
 
-	d, err := scanADLDirective(tx.QueryRow(ctx,
-		`SELECT `+adlDirectiveCols+` FROM adl_directives WHERE adl_seq=$1 FOR UPDATE`, r.AdlSeq))
-	if err == pgx.ErrNoRows {
-		return nil, excerrors.New("NOT_FOUND",
-			fmt.Sprintf("adl directive %d not found", r.AdlSeq))
-	}
-	if err != nil {
-		return nil, fmt.Errorf("adl directive %d lock: %w", r.AdlSeq, err)
-	}
-	res.Directive = *d
-	if d.Status == ADLStatusFilled {
-		res.AlreadyReconciled = true
-		return res, tx.Commit(ctx) // replay — the outbox dedups
-	}
-	if d.Status != ADLStatusQueued && d.Status != ADLStatusDispatched {
-		return nil, fmt.Errorf("adl directive %d in terminal status %s — cannot fill", r.AdlSeq, d.Status)
-	}
-	if r.FilledQty.GreaterThan(d.Qty) {
-		return nil, excerrors.New(CodeInvalidRequest, fmt.Sprintf(
-			"adl fill %d: filled qty %s exceeds directive qty %s",
-			r.AdlSeq, r.FilledQty, d.Qty))
-	}
-
+// completeADLFillTx is the retryable body of CompleteADLFill — res fields
+// are reassigned each attempt, so a retried transaction replays cleanly.
+func (s *PgADLStore) completeADLFillTx(ctx context.Context, tx pgx.Tx,
+	r ADLFillReport, d *ADLDirective, res *ADLReconcileResult) error {
 	// The counterparty's position row — latest matching row; the
 	// reduce-only close may already have settled it (quantity=0), so
 	// the lookup does NOT filter on quantity.
 	var cpPosID int64
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		SELECT id FROM positions
 		WHERE account_id=$1 AND instrument_id=$2 AND side=$3::position_side_enum
 		ORDER BY id DESC LIMIT 1`,
 		d.AccountID, d.InstrumentID, d.Side).Scan(&cpPosID)
 	if err == pgx.ErrNoRows {
-		return nil, fmt.Errorf("adl fill %d: no position row for acct %d instr %d side %s",
+		return fmt.Errorf("adl fill %d: no position row for acct %d instr %d side %s",
 			r.AdlSeq, d.AccountID, d.InstrumentID, d.Side)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("adl fill %d: counterparty position read: %w", r.AdlSeq, err)
+		return fmt.Errorf("adl fill %d: counterparty position read: %w", r.AdlSeq, err)
 	}
 	if r.MarkPrice.IsZero() {
 		r.MarkPrice = d.BankruptcyPrice // honest fallback — never a fabricated 0
@@ -1066,7 +1073,7 @@ func (s *PgADLStore) CompleteADLFill(ctx context.Context, r ADLFillReport) (*ADL
 		r.FilledQty.String(), r.FillPrice.String(), r.MarkPrice.String(),
 		d.Quintile).Scan(&res.CounterpartyEventID)
 	if err != nil {
-		return nil, fmt.Errorf("adl fill %d: counterparty event: %w", r.AdlSeq, err)
+		return fmt.Errorf("adl fill %d: counterparty event: %w", r.AdlSeq, err)
 	}
 
 	// Liquidated-side event when the report carries the context — both
@@ -1084,7 +1091,7 @@ func (s *PgADLStore) CompleteADLFill(ctx context.Context, r ADLFillReport) (*ADL
 			r.LiquidatedSide, r.FilledQty.String(), r.FillPrice.String(),
 			r.MarkPrice.String(), d.Quintile).Scan(&id)
 		if err != nil {
-			return nil, fmt.Errorf("adl fill %d: liquidated event: %w", r.AdlSeq, err)
+			return fmt.Errorf("adl fill %d: liquidated event: %w", r.AdlSeq, err)
 		}
 		res.LiquidatedEventID = &id
 	}
@@ -1096,13 +1103,10 @@ func (s *PgADLStore) CompleteADLFill(ctx context.Context, r ADLFillReport) (*ADL
 		WHERE adl_seq=$1 AND status <> 'FILLED'`,
 		r.AdlSeq, r.FillPrice.String(), res.CounterpartyEventID)
 	if err != nil {
-		return nil, fmt.Errorf("adl fill %d: directive update: %w", r.AdlSeq, err)
+		return fmt.Errorf("adl fill %d: directive update: %w", r.AdlSeq, err)
 	}
 	if tag.RowsAffected() == 0 {
-		return nil, fmt.Errorf("adl fill %d: directive raced to FILLED — aborting to stay idempotent", r.AdlSeq)
+		return fmt.Errorf("adl fill %d: directive raced to FILLED — aborting to stay idempotent", r.AdlSeq)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("adl fill %d: commit: %w", r.AdlSeq, err)
-	}
-	return res, nil
+	return nil
 }

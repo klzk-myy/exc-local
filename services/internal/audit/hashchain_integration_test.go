@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -144,5 +145,182 @@ func TestAuditChainIntegration(t *testing.T) {
 	}
 	if !rep.OK() {
 		t.Fatalf("post-cleanup chain violations: %+v", rep.Violations)
+	}
+}
+
+// Regression for the stale-snapshot race: a transaction-scoped advisory
+// lock acquired inside a SERIALIZABLE tx grants AFTER the snapshot is
+// pinned, so a waiter could read a stale chain tip, compute a duplicate
+// sequence_num and burn the retry budget on 23505s
+// (TRANSACTION_CONFLICT_RETRY_EXHAUSTED). AppendAuto now holds the
+// session-scoped append lock from before BEGIN, so concurrent appenders
+// serialize deterministically and every append succeeds first attempt.
+func TestAppendAutoConcurrent(t *testing.T) {
+	dsn := os.Getenv("EXC_TEST_DSN")
+	if dsn == "" {
+		dsn = defaultTestDSN
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	pool, err := db.NewPool(ctx, dsn, 4)
+	if err != nil {
+		t.Skipf("postgres unreachable (%v) — skipping integration test", err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	pingCtx, pingCancel := context.WithTimeout(ctx, 3*time.Second)
+	err = pool.Ping(pingCtx)
+	pingCancel()
+	if err != nil {
+		t.Skipf("postgres unreachable (%v) — skipping integration test", err)
+	}
+
+	const concTable = "audit_chain_conc_itest"
+	const workers, perWorker = 16, 3
+
+	var wg sync.WaitGroup
+	errs := make(chan error, workers*perWorker)
+	seqs := make(chan int64, workers*perWorker)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < perWorker; i++ {
+				rid := int64(w*perWorker + i + 1)
+				e, err := AppendAuto(ctx, pool, concTable, &rid, "INSERT", nil)
+				if err != nil {
+					errs <- err
+					return
+				}
+				seqs <- e.SequenceNum
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errs)
+	close(seqs)
+
+	for err := range errs {
+		t.Fatalf("concurrent append failed: %v", err)
+	}
+	seen := map[int64]bool{}
+	var n int
+	for s := range seqs {
+		if seen[s] {
+			t.Fatalf("duplicate sequence_num %d across concurrent appends", s)
+		}
+		seen[s] = true
+		n++
+	}
+	if n != workers*perWorker {
+		t.Fatalf("expected %d appends, got %d", workers*perWorker, n)
+	}
+	t.Logf("%d concurrent appends committed, sequence_nums all distinct", n)
+
+	// Chain linkage: each test row's prev_hash must equal ChainHash of
+	// its actual seq-1 predecessor (which may be a foreign table's row —
+	// sequence space is global across tables). Genesis-relative first row
+	// is excluded by the join.
+	rows, err := pool.Query(ctx, `
+		SELECT c.sequence_num, c.prev_hash, p.payload_hash, p.prev_hash
+		  FROM audit_hash_chain c
+		  JOIN audit_hash_chain p ON p.sequence_num = c.sequence_num - 1
+		 WHERE c.table_name = $1
+		 ORDER BY c.sequence_num`, concTable)
+	if err != nil {
+		t.Fatalf("linkage query: %v", err)
+	}
+	var total int
+	for rows.Next() {
+		var seq int64
+		var prevHash, predPayload, predPrev string
+		if err := rows.Scan(&seq, &prevHash, &predPayload, &predPrev); err != nil {
+			t.Fatalf("scan linkage: %v", err)
+		}
+		total++
+		if want := ChainHash(predPayload, predPrev); prevHash != want {
+			t.Fatalf("seq=%d prev_hash does not link to seq-1 predecessor", seq)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatalf("linkage rows: %v", err)
+	}
+	if total < workers*perWorker-2 {
+		t.Fatalf("only %d of %d test rows had verifiable predecessors", total, workers*perWorker)
+	}
+
+	t.Cleanup(func() {
+		cleanupCtx, c := context.WithTimeout(context.Background(), 10*time.Second)
+		defer c()
+		if _, err := pool.Exec(cleanupCtx,
+			`DELETE FROM audit_hash_chain WHERE table_name = $1`, concTable); err != nil {
+			t.Logf("cleanup delete failed: %v", err)
+		}
+		if _, _, err := ComputeMerkleRoot(cleanupCtx, pool, time.Now().UTC()); err != nil {
+			t.Logf("cleanup merkle recompute failed: %v", err)
+		}
+	})
+}
+
+// Deterministic check of the lock-before-snapshot contract:
+// AcquireAppendConn must hold the advisory lock at SESSION scope — i.e.
+// observable to other sessions even with no transaction open — and
+// release() must drop it. The stale-snapshot race this guards against
+// is timing-dependent, so concurrency tests alone can miss it; this
+// asserts the mechanism directly.
+func TestAcquireAppendConn_SessionLock(t *testing.T) {
+	dsn := os.Getenv("EXC_TEST_DSN")
+	if dsn == "" {
+		dsn = defaultTestDSN
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	pool, err := db.NewPool(ctx, dsn, 2)
+	if err != nil {
+		t.Skipf("postgres unreachable (%v) — skipping integration test", err)
+	}
+	t.Cleanup(func() { pool.Close() })
+	pingCtx, pingCancel := context.WithTimeout(ctx, 3*time.Second)
+	err = pool.Ping(pingCtx)
+	pingCancel()
+	if err != nil {
+		t.Skipf("postgres unreachable (%v) — skipping integration test", err)
+	}
+
+	probe, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("probe acquire: %v", err)
+	}
+	defer probe.Release()
+
+	tryLock := func() bool {
+		var got bool
+		if err := probe.QueryRow(ctx,
+			"SELECT pg_try_advisory_lock($1)", appendLockKey).Scan(&got); err != nil {
+			t.Fatalf("try lock probe: %v", err)
+		}
+		return got
+	}
+
+	_, release, err := AcquireAppendConn(ctx, pool)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	if got := tryLock(); got {
+		// Probe won the lock — the holder's lock is NOT session-scoped.
+		// Drop the probe's grab before failing so the lock cannot leak
+		// back into the pool on this session.
+		_, _ = probe.Exec(ctx, "SELECT pg_advisory_unlock($1)", appendLockKey)
+		release()
+		t.Fatal("append lock not held at session scope while AcquireAppendConn held")
+	}
+	release()
+	if got := tryLock(); !got {
+		t.Fatal("append lock still held after release()")
+	}
+	if _, err := probe.Exec(ctx, "SELECT pg_advisory_unlock($1)", appendLockKey); err != nil {
+		t.Fatalf("probe unlock: %v", err)
 	}
 }

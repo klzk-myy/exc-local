@@ -184,6 +184,29 @@ type SwapPoint struct {
 // SwapPointsKey is the Redis contract for per-pair forward points.
 func SwapPointsKey(pair string) string { return "fwd_points:" + pair }
 
+// DeriveTomNext computes the pair's T/N swap points from the two
+// currencies' 1-day curve rates — the "derived rate-differential
+// fallback" contributor named on SwapPoint.Source. Long-side carry in
+// pair-price terms: holding BASE earns r_base·t_base while funding in
+// QUOTE costs r_quote·t_quote; each leg accrues on its own currency's
+// §15.3 day basis. Short is the mirror (venue markup lives downstream
+// in swap_markup_policies, not in the raw point).
+// Points are the price differential itself — the swap engine's
+// qty × points × days contract — never pip-scaled.
+func DeriveTomNext(pair string, spot decimal.Decimal,
+	base, quote Curve, asOf time.Time) SwapPoint {
+	rb := base.Rate(1).InexactFloat64() * YearFraction(base.Currency, 1)
+	rq := quote.Rate(1).InexactFloat64() * YearFraction(quote.Currency, 1)
+	long := spot.Mul(decimal.NewFromFloat(rb - rq)).Round(8)
+	return SwapPoint{
+		Pair:   pair,
+		Long:   long,
+		Short:  long.Neg(),
+		AsOf:   asOf,
+		Source: "RATE_DIFFERENTIAL",
+	}
+}
+
 // CurveKey is the per-currency Redis publication contract.
 func CurveKey(ccy string) string { return "curve:" + strings.ToUpper(ccy) }
 

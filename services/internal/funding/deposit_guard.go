@@ -28,6 +28,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"exchange/internal/db"
 	"exchange/internal/ledger"
 	"exchange/pkg/decimal"
 	excerrors "exchange/pkg/errors"
@@ -253,22 +256,21 @@ func (g *DepositGuard) accept(ctx context.Context, w InboundWire,
 	ref := bankTxID
 	orig := w.OriginatorAccount
 
-	tx, err := g.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "deposit tx", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	d, err := g.store.InsertDepositPending(ctx, tx, DepositRow{
-		AccountID:        accountID,
-		Currency:         ccy,
-		Amount:           w.Amount,
-		Status:           FundingPending,
-		BankMethod:       &bm,
-		Reference:        &ref,
-		ReferenceAccount: &orig,
-		IdempotencyKey:   &idem,
-		ReviewTier:       strPtr(ReviewTierAuto), // 11.3.3 re-tiers on USD
+	var d *DepositRow
+	err := db.InSerializableTxOn(ctx, g.store, func(tx pgx.Tx) error {
+		var ierr error
+		d, ierr = g.store.InsertDepositPending(ctx, tx, DepositRow{
+			AccountID:        accountID,
+			Currency:         ccy,
+			Amount:           w.Amount,
+			Status:           FundingPending,
+			BankMethod:       &bm,
+			Reference:        &ref,
+			ReferenceAccount: &orig,
+			IdempotencyKey:   &idem,
+			ReviewTier:       strPtr(ReviewTierAuto), // 11.3.3 re-tiers on USD
+		})
+		return ierr
 	})
 	if err != nil {
 		if err == ErrIdemConflict {
@@ -276,9 +278,6 @@ func (g *DepositGuard) accept(ctx context.Context, w InboundWire,
 				Reason: "duplicate wire notification", Idempotent: true}, nil
 		}
 		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "deposit commit", err)
 	}
 
 	res := &ScreenResult{Disposition: DispositionAccepted, Deposit: d, Score: &score}
@@ -330,56 +329,86 @@ func (g *DepositGuard) quarantine(ctx context.Context, w InboundWire,
 	sla := now.Add(QuarantineSLA)
 	glAcct := strings.SplitN(ledger.SuspenseDeposits(ccy), "_", 2)[0] // "2150"
 
-	tx, err := g.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "quarantine tx", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	// Funding row only when the wire could be attributed to an account —
-	// funding_transactions.account_id is NOT NULL, unreferenced wires live
-	// solely on the suspense row (never a sentinel account id).
-	var fundingID *int64
-	if accountID != nil {
-		idem := "wire:" + bankTxID
-		bm := rail
-		ref := bankTxID
-		orig := w.OriginatorAccount
-		d, derr := g.store.InsertDepositPending(ctx, tx, DepositRow{
-			AccountID:        *accountID,
-			Currency:         ccy,
-			Amount:           w.Amount,
-			Status:           FundingPendingReview,
-			BankMethod:       &bm,
-			Reference:        &ref,
-			ReferenceAccount: &orig,
-			IdempotencyKey:   &idem,
-			ReviewTier:       strPtr(ReviewTierPendingReview),
-		})
-		if derr != nil {
-			if derr == ErrIdemConflict {
-				return &ScreenResult{Disposition: DispositionQuarantined,
-					Reason: reason, Idempotent: true}, nil
+	var (
+		susp *SuspenseRow
+		ret  *RailPaymentRow
+	)
+	err := db.InSerializableTxOn(ctx, g.store, func(tx pgx.Tx) error {
+		ret = nil
+		// Funding row only when the wire could be attributed to an
+		// account — funding_transactions.account_id is NOT NULL,
+		// unreferenced wires live solely on the suspense row (never a
+		// sentinel account id).
+		var fundingID *int64
+		if accountID != nil {
+			idem := "wire:" + bankTxID
+			bm := rail
+			ref := bankTxID
+			orig := w.OriginatorAccount
+			d, derr := g.store.InsertDepositPending(ctx, tx, DepositRow{
+				AccountID:        *accountID,
+				Currency:         ccy,
+				Amount:           w.Amount,
+				Status:           FundingPendingReview,
+				BankMethod:       &bm,
+				Reference:        &ref,
+				ReferenceAccount: &orig,
+				IdempotencyKey:   &idem,
+				ReviewTier:       strPtr(ReviewTierPendingReview),
+			})
+			if derr != nil {
+				return derr // ErrIdemConflict propagates — resolved below
 			}
-			return nil, derr
+			fundingID = &d.ID
 		}
-		fundingID = &d.ID
-	}
 
-	susp, err := g.store.InsertSuspenseMapping(ctx, tx, SuspenseRow{
-		BankTxID:             bankTxID,
-		FundingTransactionID: fundingID,
-		AccountID:            accountID,
-		Rail:                 &rail,
-		Currency:             ccy,
-		Amount:               w.Amount,
-		OriginatorName:       strPtr(w.OriginatorName),
-		OriginatorAccount:    strPtr(w.OriginatorAccount),
-		NameMatchScore:       score,
-		UnmatchedReason:      reason,
-		GLAccount:            glAcct,
-		QuarantineStatus:     "QUARANTINED",
-		SLAExpiresAt:         sla,
+		var ierr error
+		susp, ierr = g.store.InsertSuspenseMapping(ctx, tx, SuspenseRow{
+			BankTxID:             bankTxID,
+			FundingTransactionID: fundingID,
+			AccountID:            accountID,
+			Rail:                 &rail,
+			Currency:             ccy,
+			Amount:               w.Amount,
+			OriginatorName:       strPtr(w.OriginatorName),
+			OriginatorAccount:    strPtr(w.OriginatorAccount),
+			NameMatchScore:       score,
+			UnmatchedReason:      reason,
+			GLAccount:            glAcct,
+			QuarantineStatus:     "QUARANTINED",
+			SLAExpiresAt:         sla,
+		})
+		if ierr != nil {
+			return ierr // ErrIdemConflict propagates — resolved below
+		}
+
+		// Automated return wire — pacs.004/NACHA return per §17.12.2. Only
+		// when the rail has a return instrument and the originator account
+		// is known; a return can't be fabricated without a destination.
+		if acc := strings.TrimSpace(w.OriginatorAccount); acc != "" &&
+			RailID(rail) != "" && rail != "WIRE" {
+			rw, _, rerr := g.rails.BuildReturnWire(ctx, tx, ReturnInstruction{
+				OriginalEndToEndID: bankTxID,
+				OriginalBankTxID:   bankTxID,
+				Rail:               RailID(rail),
+				Currency:           ccy,
+				Amount:             w.Amount,
+				ReturnReasonCode:   "AC04", // creditor account closed/unknown — matched on re-credit; ops may amend
+				ReturnReason:       "third-party deposit rejected: " + reason,
+				DebtorName:         "Exchange",
+				CreditorName:       w.OriginatorName,
+				CreditorAccount:    acc,
+				CreditorBIC:        w.OriginatorBIC,
+			})
+			if rerr != nil {
+				return rerr
+			}
+			ret = rw
+			if ierr := g.store.SetSuspenseLinks(ctx, tx, susp.ID, nil, &rw.ID); ierr != nil {
+				return ierr
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		if err == ErrIdemConflict {
@@ -387,38 +416,6 @@ func (g *DepositGuard) quarantine(ctx context.Context, w InboundWire,
 				Reason: reason, Idempotent: true}, nil
 		}
 		return nil, err
-	}
-
-	// Automated return wire — pacs.004/NACHA return per §17.12.2. Only
-	// when the rail has a return instrument and the originator account is
-	// known; a return can't be fabricated without a destination.
-	var ret *RailPaymentRow
-	if acc := strings.TrimSpace(w.OriginatorAccount); acc != "" &&
-		RailID(rail) != "" && rail != "WIRE" {
-		rw, _, rerr := g.rails.BuildReturnWire(ctx, tx, ReturnInstruction{
-			OriginalEndToEndID: bankTxID,
-			OriginalBankTxID:   bankTxID,
-			Rail:               RailID(rail),
-			Currency:           ccy,
-			Amount:             w.Amount,
-			ReturnReasonCode:   "AC04", // creditor account closed/unknown — matched on re-credit; ops may amend
-			ReturnReason:       "third-party deposit rejected: " + reason,
-			DebtorName:         "Exchange",
-			CreditorName:       w.OriginatorName,
-			CreditorAccount:    acc,
-			CreditorBIC:        w.OriginatorBIC,
-		})
-		if rerr != nil {
-			return nil, rerr
-		}
-		ret = rw
-		if err := g.store.SetSuspenseLinks(ctx, tx, susp.ID, nil, &rw.ID); err != nil {
-			return nil, err
-		}
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "quarantine commit", err)
 	}
 	susp.ReturnPaymentID = nil
 	if ret != nil {
@@ -451,10 +448,9 @@ func (g *DepositGuard) quarantine(ctx context.Context, w InboundWire,
 			if pr.JournalID != 0 {
 				jid := pr.JournalID
 				journalID = &jid
-				if jtx, terr := g.store.BeginTx(ctx); terr == nil {
-					_ = g.store.SetSuspenseLinks(ctx, jtx, susp.ID, &jid, nil)
-					_ = jtx.Commit(ctx)
-				}
+				_ = db.InSerializableTxOn(ctx, g.store, func(jtx pgx.Tx) error {
+					return g.store.SetSuspenseLinks(ctx, jtx, susp.ID, &jid, nil)
+				})
 			}
 		}
 	}
@@ -513,54 +509,56 @@ func (g *DepositGuard) ResolveSuspense(ctx context.Context, suspenseID int64,
 		return nil, errCode("INVALID_REQUEST", "investigator id required")
 	}
 
-	tx, err := g.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "resolve tx", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
+	var (
+		susp      *SuspenseRow
+		newStatus string
+	)
+	err := db.InSerializableTxOn(ctx, g.store, func(tx pgx.Tx) error {
+		var ierr error
+		susp, ierr = g.store.SuspenseForUpdate(ctx, tx, suspenseID)
+		if ierr != nil {
+			return ierr
+		}
+		if susp.QuarantineStatus != "QUARANTINED" && susp.QuarantineStatus != "INVESTIGATING" {
+			return errf("INVALID_REQUEST",
+				"suspense %d already resolved (%s)", susp.ID, susp.QuarantineStatus)
+		}
 
-	susp, err := g.store.SuspenseForUpdate(ctx, tx, suspenseID)
+		now := g.clock().UTC()
+		var fundingStatus string
+		switch action {
+		case ResolveReleaseToClient:
+			if susp.AccountID == nil || susp.FundingTransactionID == nil {
+				return errCode("INVALID_REQUEST",
+					"cannot release — wire carries no attributed client account (return to source or re-attribute first)")
+			}
+			newStatus = "RESOLVED"
+			fundingStatus = FundingCompleted
+		case ResolveReturnToSource:
+			newStatus = "RETURNED_TO_SOURCE"
+			fundingStatus = FundingFailed
+		}
+
+		if ierr := g.store.SetSuspenseStatus(ctx, tx, susp.ID, newStatus,
+			&investigatorID, &notes, &now); ierr != nil {
+			return ierr
+		}
+		if susp.FundingTransactionID != nil {
+			var completedAt *time.Time
+			if fundingStatus == FundingCompleted {
+				completedAt = &now
+			}
+			if ierr := g.store.SetFundingTxStatus(ctx, tx,
+				*susp.FundingTransactionID, fundingStatus, completedAt); ierr != nil {
+				return ierr
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if susp.QuarantineStatus != "QUARANTINED" && susp.QuarantineStatus != "INVESTIGATING" {
-		return nil, errf("INVALID_REQUEST",
-			"suspense %d already resolved (%s)", susp.ID, susp.QuarantineStatus)
-	}
-
-	now := g.clock().UTC()
-	var newStatus, fundingStatus string
 	var journalID *int64
-	switch action {
-	case ResolveReleaseToClient:
-		if susp.AccountID == nil || susp.FundingTransactionID == nil {
-			return nil, errCode("INVALID_REQUEST",
-				"cannot release — wire carries no attributed client account (return to source or re-attribute first)")
-		}
-		newStatus = "RESOLVED"
-		fundingStatus = FundingCompleted
-	case ResolveReturnToSource:
-		newStatus = "RETURNED_TO_SOURCE"
-		fundingStatus = FundingFailed
-	}
-
-	if err := g.store.SetSuspenseStatus(ctx, tx, susp.ID, newStatus,
-		&investigatorID, &notes, &now); err != nil {
-		return nil, err
-	}
-	if susp.FundingTransactionID != nil {
-		var completedAt *time.Time
-		if fundingStatus == FundingCompleted {
-			completedAt = &now
-		}
-		if err := g.store.SetFundingTxStatus(ctx, tx,
-			*susp.FundingTransactionID, fundingStatus, completedAt); err != nil {
-			return nil, err
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "resolve commit", err)
-	}
 
 	// Journal post-commit (ledger owns its tx; P1 on failure — suspense
 	// stays recorded, ops replays the GL leg).
@@ -607,10 +605,9 @@ func (g *DepositGuard) ResolveSuspense(ctx context.Context, suspenseID int64,
 		} else if pr.JournalID != 0 {
 			jid := pr.JournalID
 			journalID = &jid
-			if jtx, terr := g.store.BeginTx(ctx); terr == nil {
-				_ = g.store.SetSuspenseLinks(ctx, jtx, susp.ID, &jid, nil)
-				_ = jtx.Commit(ctx)
-			}
+			_ = db.InSerializableTxOn(ctx, g.store, func(jtx pgx.Tx) error {
+				return g.store.SetSuspenseLinks(ctx, jtx, susp.ID, &jid, nil)
+			})
 		}
 	}
 

@@ -665,3 +665,171 @@ func TestPollIncomeOnceProjectsSignedRows(t *testing.T) {
 		t.Fatalf("income_rows metric = %d", snap.IncomeRows)
 	}
 }
+
+// ---- order-resolution fallback (pgresolve.go) ---------------------------
+
+// stubResolver implements OrderResolver — records calls, returns canned meta.
+type stubResolver struct {
+	calls []uint64
+	meta  map[uint64]orderMeta
+}
+
+func (s *stubResolver) ResolveOrder(_ context.Context, orderID uint64) (uint64, uint32, bool) {
+	s.calls = append(s.calls, orderID)
+	m, ok := s.meta[orderID]
+	return m.accountID, m.instrumentID, ok
+}
+
+func fillMsg(t *testing.T, subject string, seq, ts, tradeID, buyID, sellID uint64) *etlFakeMsg {
+	t.Helper()
+	b := flatbuffers.NewBuilder(256)
+	return &etlFakeMsg{subject: subject, data: append([]byte(nil),
+		ipc.EncodeTradeFillEvent(b, seq, ts, tradeID, buyID, sellID, 108000000, 1000000, 7)...)}
+}
+
+// Index hit: no resolver call at all (memory path stays cheap).
+func TestConsumerFillIndexHitSkipsResolver(t *testing.T) {
+	fc := newEtlFakeConn()
+	m := NewIngestMetrics()
+	ing := NewIngester(fc, nil, Options{InsertTimeout: time.Second}, m, nil)
+	res := &stubResolver{meta: map[uint64]orderMeta{}}
+	cons := NewConsumer(nil, ing, ConsumerOptions{Resolver: res}, m, nil)
+	cons.idx.put(11, orderMeta{accountID: 5001, instrumentID: 1})
+
+	ts := uint64(time.Now().UnixNano())
+	msg := fillMsg(t, "trades.0.EUR-USD", 100, ts, 42, 11, 12)
+	if err := cons.process(context.Background(), "trades", []jetstream.Msg{msg}); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.calls) != 1 {
+		t.Fatalf("resolver calls = %v, want only the uncached sell leg [12]", res.calls)
+	}
+	got := fc.got("trades")
+	if got[0][4].(int64) != 5001 {
+		t.Fatalf("buy account = %v, want 5001 from index", got[0][4])
+	}
+}
+
+// Index miss -> resolver hit: accounts/instrument land on the trades row
+// AND the resolved meta is written back so the next fill for the same
+// order stays memory-cheap.
+func TestConsumerFillResolverFallback(t *testing.T) {
+	fc := newEtlFakeConn()
+	m := NewIngestMetrics()
+	ing := NewIngester(fc, nil, Options{InsertTimeout: time.Second}, m, nil)
+	res := &stubResolver{meta: map[uint64]orderMeta{
+		11: {accountID: 5001, instrumentID: 1},
+		12: {accountID: 5002, instrumentID: 1},
+	}}
+	cons := NewConsumer(nil, ing, ConsumerOptions{Resolver: res}, m, nil)
+
+	ts := uint64(time.Now().UnixNano())
+	msg := fillMsg(t, "trades.0.EUR-USD", 100, ts, 42, 11, 12)
+	if err := cons.process(context.Background(), "trades", []jetstream.Msg{msg}); err != nil {
+		t.Fatal(err)
+	}
+	got := fc.got("trades")
+	if got[0][3].(int64) != 1 || got[0][4].(int64) != 5001 || got[0][5].(int64) != 5002 {
+		t.Fatalf("enrichment = inst %v buy %v sell %v, want 1/5001/5002",
+			got[0][3], got[0][4], got[0][5])
+	}
+	if len(res.calls) != 2 {
+		t.Fatalf("resolver calls = %v, want both legs resolved once", res.calls)
+	}
+	// Second fill, same orders: index write-back must short-circuit the
+	// resolver (no new calls).
+	if err := cons.process(context.Background(), "trades",
+		[]jetstream.Msg{fillMsg(t, "trades.0.EUR-USD", 101, ts, 43, 11, 12)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.calls) != 2 {
+		t.Fatalf("resolver calls = %v after second fill — write-back missed", res.calls)
+	}
+}
+
+// Resolver miss: the row still inserts with 0s — unresolved is explicit,
+// never guessed (§2.7), and the batch is acked normally.
+func TestConsumerFillResolverMissStaysZero(t *testing.T) {
+	fc := newEtlFakeConn()
+	m := NewIngestMetrics()
+	ing := NewIngester(fc, nil, Options{InsertTimeout: time.Second}, m, nil)
+	res := &stubResolver{meta: map[uint64]orderMeta{}}
+	cons := NewConsumer(nil, ing, ConsumerOptions{Resolver: res}, m, nil)
+
+	msg := fillMsg(t, "trades.0.EUR-USD", 100, uint64(time.Now().UnixNano()), 42, 11, 12)
+	if err := cons.process(context.Background(), "trades", []jetstream.Msg{msg}); err != nil {
+		t.Fatal(err)
+	}
+	got := fc.got("trades")
+	if got[0][3].(int64) != 0 || got[0][4].(int64) != 0 || got[0][5].(int64) != 0 {
+		t.Fatalf("enrichment = %v/%v/%v, want all 0 (unresolved)", got[0][3], got[0][4], got[0][5])
+	}
+	if !msg.acked {
+		t.Fatal("miss batch must still ack — the row is durably unresolved")
+	}
+}
+
+// ---- PGOrderResolver ---------------------------------------------------
+
+// countingPGQuerier counts Query calls and serves fresh fakePGXRows over
+// the canned tuples (or the canned error) per call.
+type countingPGQuerier struct {
+	queries int
+	rows    [][]any
+	err     error
+}
+
+func (f *countingPGQuerier) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	f.queries++
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &fakePGXRows{rows: f.rows}, nil
+}
+
+// PG hit -> meta returned; PG absent -> miss AND the negative cache
+// suppresses the repeat query (PG-confirmed-absent is cacheable forever).
+func TestPGOrderResolverHitMissNegCache(t *testing.T) {
+	m := NewIngestMetrics()
+	pg := &countingPGQuerier{rows: [][]any{{int64(5001), int64(1)}}}
+	r := NewPGOrderResolver(pg, m, nil)
+
+	acct, inst, ok := r.ResolveOrder(context.Background(), 11)
+	if !ok || acct != 5001 || inst != 1 {
+		t.Fatalf("resolve = %d/%d/%v, want 5001/1/true", acct, inst, ok)
+	}
+	pg.rows = nil // now absent
+	if _, _, ok := r.ResolveOrder(context.Background(), 99); ok {
+		t.Fatal("absent order must resolve !ok")
+	}
+	if _, _, ok := r.ResolveOrder(context.Background(), 99); ok {
+		t.Fatal("second miss must resolve !ok")
+	}
+	if pg.queries != 2 {
+		t.Fatalf("queries = %d — negative cache failed to suppress repeat", pg.queries)
+	}
+	snap := m.Snapshot()
+	if snap.PGResolveHits != 1 || snap.PGResolveMisses != 1 {
+		t.Fatalf("metrics = %+v", snap)
+	}
+}
+
+// A transient PG error is neither cached nor fatal — the next lookup
+// retries the database.
+func TestPGOrderResolverErrorRetries(t *testing.T) {
+	m := NewIngestMetrics()
+	pg := &countingPGQuerier{err: fmt.Errorf("conn reset")}
+	r := NewPGOrderResolver(pg, m, nil)
+
+	for i := 0; i < 2; i++ {
+		if _, _, ok := r.ResolveOrder(context.Background(), 7); ok {
+			t.Fatal("errored lookup must resolve !ok")
+		}
+	}
+	if pg.queries != 2 {
+		t.Fatalf("queries = %d — errors must not be negative-cached", pg.queries)
+	}
+	if snap := m.Snapshot(); snap.PGResolveErrs != 2 {
+		t.Fatalf("pg_resolve_errs = %d, want 2", snap.PGResolveErrs)
+	}
+}

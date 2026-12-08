@@ -1035,6 +1035,54 @@ func (s cmSuspension) SuspendTrading(ctx context.Context, reason string) error {
 	return err
 }
 
+// pgStatementSource is the funding-side reconciliation.StatementSource
+// binding (ruling R3 — the external leg DefaultCheckers took as nil until
+// the Task 24.3.12 ingestion surface landed). It reads the same
+// statement_entries the MT940/MT942/camt.053 parser writes, so one
+// ingestion path feeds both the nostro diff (boNostroStatements) and the
+// funding unattributed-credit leg — no second bank transport.
+//
+// BankTxID precedence mirrors boNostroStatements: uetr → bank_ref →
+// end_to_end_id → entry_ref — the same reference a funding DEPOSIT row
+// carries in reference (or a suspense_account_mappings.bank_tx_id).
+// Entries without any reference still surface with an empty BankTxID:
+// the checker cannot attribute them and reports them inconclusive —
+// honest, never silently skipped. Signed amount: CRDT positive, DBIT
+// negative (the indicator already encodes reversal direction).
+type pgStatementSource struct {
+	pool *pgxpool.Pool
+}
+
+// StatementLines implements reconciliation.StatementSource.
+func (s pgStatementSource) StatementLines(ctx context.Context,
+	since time.Time) ([]reconciliation.StatementLine, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT COALESCE(NULLIF(e.uetr, ''), NULLIF(e.bank_ref, ''),
+		                NULLIF(e.end_to_end_id, ''), NULLIF(e.entry_ref, ''), ''),
+		       e.currency,
+		       CASE WHEN e.credit_debit_indicator = 'CRDT' THEN e.amount
+		            ELSE -e.amount END,
+		       COALESCE(e.value_date, bs.statement_date)
+		  FROM statement_entries e
+		  JOIN bank_statements bs ON bs.id = e.statement_id
+		 WHERE COALESCE(e.value_date, bs.statement_date) >= $1::date
+		 ORDER BY e.id`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []reconciliation.StatementLine
+	for rows.Next() {
+		var ln reconciliation.StatementLine
+		if err := rows.Scan(&ln.BankTxID, &ln.Currency, &ln.Amount,
+			&ln.ValueDate); err != nil {
+			return nil, err
+		}
+		out = append(out, ln)
+	}
+	return out, rows.Err()
+}
+
 // boNostroStatements is the Task 24.3.1 NostroStatementSource binding —
 // the statement "poll" replays the already-ingested statement_entries
 // (Task 24.3.12 surface) into nostro_statement_entries, idempotently

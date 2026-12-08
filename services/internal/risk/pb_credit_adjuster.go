@@ -21,6 +21,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"exchange/internal/db"
 	"exchange/pkg/decimal"
 	excerrors "exchange/pkg/errors"
 )
@@ -96,17 +97,11 @@ func RestituteInTx(ctx context.Context, tx pgx.Tx, in RestitutionInput) (rows in
 // restitution journal row.
 func (s *PgPBCreditStore) RestituteSettlementFail(ctx context.Context,
 	in RestitutionInput) (int, error) {
-	tx, err := s.P.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return 0, fmt.Errorf("pb restitution: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	n, err := RestituteInTx(ctx, tx, in)
+	n, err := db.InSerializableTx1(ctx, s.P, func(tx pgx.Tx) (int, error) {
+		return RestituteInTx(ctx, tx, in)
+	})
 	if err != nil {
 		return 0, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("pb restitution: commit: %w", err)
 	}
 	return n, nil
 }

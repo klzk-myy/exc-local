@@ -166,6 +166,15 @@ type RolloverService struct {
 	fees   *SwapFreeFeeService // nil disables the Task 3.3.23 fee leg
 	rdb    *excredis.Client    // nil allowed for tests — production must pass it
 	now    func() time.Time
+
+	// SheetPull, when set, refreshes the effective-dated swap_rates
+	// sheet from the configured feed before the accrual scan — the
+	// SwapRateIngester.PullOnce seam ("the parallel-owned rollover
+	// daemon may instead call PullOnce itself"). Runs after the
+	// execution lock so concurrent workers never double-pull; failures
+	// are logged and the run proceeds on the stored sheet
+	// (LatestSwapRate fallback covers gap days).
+	SheetPull func(ctx context.Context) error
 }
 
 // NewRolloverService wires the daemon. pool, engine and cal are required
@@ -320,6 +329,13 @@ func (s *RolloverService) RunOnce(ctx context.Context, now time.Time) (RolloverR
 		return rep, fmt.Errorf("rollover: open run row: %w", err)
 	}
 	rep.RunID = runID
+
+	if s.SheetPull != nil {
+		if perr := s.SheetPull(ctx); perr != nil {
+			slog.Warn("rollover: swap sheet pull failed — accruing on stored sheet",
+				"roll_date", rollDate, "err", perr)
+		}
+	}
 
 	positions, err := s.loadPositions(ctx)
 	if err != nil {

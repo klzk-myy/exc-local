@@ -25,6 +25,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"exchange/internal/db"
 	"exchange/pkg/decimal"
 )
 
@@ -170,18 +171,15 @@ func (s *FlowService) Create(ctx context.Context, req CreateWithdrawalRequest) (
 		if outcome.LockedUntil != nil {
 			holdUntil = outcome.LockedUntil
 		} else if outcome.Unverified && s.inner.bens == nil {
-			tx, terr := s.store.BeginTx(ctx)
+			var h *DestinationHoldRow
+			terr := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+				var ierr error
+				h, ierr = s.store.UpsertDestinationHold(ctx, tx, req.AccountID,
+					dest, now.Add(UnverifiedDestinationHold))
+				return ierr
+			})
 			if terr != nil {
-				return nil, wrapCode("INTERNAL_ERROR", "destination hold tx", terr)
-			}
-			h, herr := s.store.UpsertDestinationHold(ctx, tx, req.AccountID,
-				dest, now.Add(UnverifiedDestinationHold))
-			if herr != nil {
-				_ = tx.Rollback(ctx)
-				return nil, herr
-			}
-			if cerr := tx.Commit(ctx); cerr != nil {
-				return nil, wrapCode("INTERNAL_ERROR", "destination hold commit", cerr)
+				return nil, terr
 			}
 			if h.UnlockedAt.After(now) {
 				holdUntil = &h.UnlockedAt
@@ -240,18 +238,9 @@ func (s *FlowService) checkApprovalGate(ctx context.Context, req CreateWithdrawa
 
 // stampHold sets hold_until on the freshly created withdrawal.
 func (s *FlowService) stampHold(ctx context.Context, withdrawalID int64, until time.Time) error {
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return wrapCode("INTERNAL_ERROR", "hold stamp tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := s.store.SetWithdrawalHoldUntil(ctx, tx, withdrawalID, &until); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return wrapCode("INTERNAL_ERROR", "hold stamp commit", err)
-	}
-	return nil
+	return db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		return s.store.SetWithdrawalHoldUntil(ctx, tx, withdrawalID, &until)
+	})
 }
 
 // failUnsafeWithdrawal fails a withdrawal whose hold stamp could not be
@@ -351,32 +340,27 @@ func (s *FlowService) AdminReview(ctx context.Context, adminID, approverID,
 		return nil, errCode("DUAL_CONTROL_VIOLATION",
 			"approver must differ from the reviewing admin")
 	}
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "review tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	w, err := s.store.WithdrawalForUpdate(ctx, tx, withdrawalID)
-	if err != nil {
-		return nil, err
-	}
-	if w.Status != FundingPendingReview {
-		return nil, errf("INVALID_LIFECYCLE_TRANSITION",
-			"withdrawal %d is %s — only PENDING_REVIEW is reviewable",
-			withdrawalID, w.Status)
-	}
-	now := s.clock().UTC()
+	var w *WithdrawalRow
 	newStatus := FundingFailed
 	if approve {
 		newStatus = FundingConfirmed
 	}
-	if err := s.store.SetWithdrawalReview(ctx, tx, withdrawalID, newStatus,
-		adminID, now); err != nil {
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		var ierr error
+		w, ierr = s.store.WithdrawalForUpdate(ctx, tx, withdrawalID)
+		if ierr != nil {
+			return ierr
+		}
+		if w.Status != FundingPendingReview {
+			return errf("INVALID_LIFECYCLE_TRANSITION",
+				"withdrawal %d is %s — only PENDING_REVIEW is reviewable",
+				withdrawalID, w.Status)
+		}
+		return s.store.SetWithdrawalReview(ctx, tx, withdrawalID, newStatus,
+			adminID, s.clock().UTC())
+	})
+	if err != nil {
 		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "review commit", err)
 	}
 
 	if approve {

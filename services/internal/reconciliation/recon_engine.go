@@ -189,12 +189,15 @@ func (e *Engine) haltPlan(findings []Finding) [][2]string {
 	type key struct{ scope, target string }
 	set := map[key]struct{}{}
 	for _, f := range findings {
-		if f.Severity != SevMismatch {
+		if f.Severity != SevMismatch || f.NoHalt {
 			continue
 		}
 		set[key{f.HaltScope, f.HaltTarget}] = struct{}{}
 	}
-	if len(set) == 0 || len(set) > e.maxScopedHalts {
+	if len(set) == 0 {
+		return nil // no halt-seeking mismatches — NoHalt findings alert without suspension
+	}
+	if len(set) > e.maxScopedHalts {
 		return [][2]string{{"GLOBAL", ""}}
 	}
 	var global bool

@@ -498,3 +498,99 @@ func TestIntegrationRevokeAll(t *testing.T) {
 		t.Fatalf("active delegations remain: %d", active)
 	}
 }
+
+// ---- capability matrix (Task 12.3.11 item 2) ------------------------------
+
+func TestRoleActionMatrix(t *testing.T) {
+	roles := []Role{RoleReadOnly, RoleFinanceManager, RoleTrader, RoleApprover}
+	// Privileged money-out / security axes are denied for EVERY client
+	// role — they are master-principal actions only.
+	privileged := []Action{
+		ActionWithdrawal, ActionBeneficiaryChange,
+		ActionAPIKeyManage, ActionSecurityChange,
+	}
+	for _, r := range roles {
+		if !roleActions[r][ActionRead] {
+			t.Fatalf("role %s lost READ — every client role reads", r)
+		}
+		for _, a := range privileged {
+			if roleActions[r][a] {
+				t.Fatalf("role %s may %s — delegation must never grant it", r, a)
+			}
+		}
+	}
+	// Operational capabilities are single-role grants.
+	owner := map[Action]Role{
+		ActionTrade:            RoleTrader,
+		ActionInternalTransfer: RoleFinanceManager,
+		ActionApprove:          RoleApprover,
+	}
+	for a, holder := range owner {
+		for _, r := range roles {
+			if roleActions[r][a] != (r == holder) {
+				t.Fatalf("%s grant for %s = %v, want holder-only", a, r, roleActions[r][a])
+			}
+		}
+	}
+	// Unknown roles and unknown actions grant nothing (fail closed).
+	if roleActions[Role("BOGUS")][ActionRead] || roleActions[RoleTrader][Action("BOGUS")] {
+		t.Fatal("unknown role/action granted a capability")
+	}
+}
+
+func TestOpActionMapping(t *testing.T) {
+	// Every governed operation maps to its initiating capability —
+	// approvers never initiate (they hold none of these actions).
+	want := map[Operation]Action{
+		OpWithdrawal:        ActionWithdrawal,
+		OpBeneficiaryChange: ActionBeneficiaryChange,
+		OpAPIKeyPrivilege:   ActionAPIKeyManage,
+		OpInternalTransfer:  ActionInternalTransfer,
+	}
+	for op, a := range want {
+		if !ValidOperation(op) {
+			t.Fatalf("operation %s rejected by ValidOperation", op)
+		}
+		if opAction[op] != a {
+			t.Fatalf("opAction[%s] = %s, want %s", op, opAction[op], a)
+		}
+		if roleActions[RoleApprover][a] {
+			t.Fatalf("approver may initiate %s — dual control broken", op)
+		}
+	}
+	for _, op := range []Operation{"", "TRADE", "READ", "withdrawal"} {
+		if ValidOperation(op) {
+			t.Fatalf("operation %q accepted", op)
+		}
+	}
+}
+
+func TestErrorHelpers(t *testing.T) {
+	e := newError(CodeForbidden, "nope")
+	if e.Code != CodeForbidden || e.Message != "nope" {
+		t.Fatalf("newError shape wrong: %+v", e)
+	}
+	e = errorf(CodeInsufficientScope, "account %d outside scope", 42)
+	if e.Code != CodeInsufficientScope || e.Message != "account 42 outside scope" {
+		t.Fatalf("errorf shape wrong: %+v", e)
+	}
+}
+
+func TestPolicyAppliesThresholds(t *testing.T) {
+	floor := decimal.NewFromInt(100)
+	p := &Policy{ThresholdAmount: &floor, ThresholdCurrency: "USD"}
+	if p.Applies(decimal.NewFromInt(99), "USD") {
+		t.Fatal("below-threshold amount applied")
+	}
+	if p.Applies(decimal.NewFromInt(100), "EUR") {
+		t.Fatal("currency mismatch applied")
+	}
+	if !p.Applies(decimal.NewFromInt(100), "USD") {
+		t.Fatal("at-floor amount must apply (>= threshold)")
+	}
+	// A threshold with no currency covers every currency.
+	p2 := &Policy{ThresholdAmount: &floor}
+	if !p2.Applies(decimal.NewFromInt(500), "JPY") {
+		t.Fatal("currency-less threshold must cover any currency")
+	}
+}

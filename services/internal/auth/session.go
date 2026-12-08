@@ -154,12 +154,21 @@ type SessionStore interface {
 	DeleteRefresh(ctx context.Context, key string) error
 }
 
+// ScopeAugmenter is the mint-time scope-review seam: it receives the
+// session's user id and the requested scope grant and returns the grant
+// actually minted. Production wiring appends "admin" only while the
+// user holds an ACTIVE admin_role_binding (§8.2/§8.8: interactive
+// sessions are the admin REST surface's credential, and binding
+// revocation must clamp the next minted token). nil = mint as requested.
+type ScopeAugmenter func(ctx context.Context, userID string, scopes []string) []string
+
 // SessionManager drives the session lifecycle against a SessionStore.
 type SessionManager struct {
-	store  SessionStore
-	issuer *Issuer
-	cfg    SessionConfig
-	now    func() time.Time
+	store   SessionStore
+	issuer  *Issuer
+	cfg     SessionConfig
+	now     func() time.Time
+	augment ScopeAugmenter
 }
 
 // NewSessionManager wires a manager. issuer mints access tokens; it must
@@ -173,6 +182,13 @@ func NewSessionManager(store SessionStore, issuer *Issuer, cfg SessionConfig) (*
 	}
 	cfg.withDefaults()
 	return &SessionManager{store: store, issuer: issuer, cfg: cfg, now: time.Now}, nil
+}
+
+// WithScopeAugmenter attaches the mint-time scope-review seam (§8.2 live
+// binding → admin scope). Returns the manager for chaining; nil resets.
+func (m *SessionManager) WithScopeAugmenter(a ScopeAugmenter) *SessionManager {
+	m.augment = a
+	return m
 }
 
 // refreshKey / refreshUsedKey derive the refresh-token index keys. Only
@@ -258,7 +274,7 @@ func (m *SessionManager) Issue(ctx context.Context, req IssueRequest) (*IssuedSe
 	if err := m.store.SetRefresh(ctx, refreshKey(refresh), sid, m.cfg.RefreshTTL); err != nil {
 		return nil, wrapError(CodeAuthInternal, "refresh index", err)
 	}
-	access, exp, err := m.issueAccess(s, req.Scopes)
+	access, exp, err := m.issueAccess(ctx, s, req.Scopes)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +364,7 @@ func (m *SessionManager) Refresh(ctx context.Context, refreshToken string, scope
 	if err := m.store.SetRefresh(ctx, refreshKey(refresh), sid, m.cfg.RefreshTTL); err != nil {
 		return nil, wrapError(CodeAuthInternal, "refresh index", err)
 	}
-	access, exp, err := m.issueAccess(s, scopes)
+	access, exp, err := m.issueAccess(ctx, s, scopes)
 	if err != nil {
 		return nil, err
 	}
@@ -530,7 +546,7 @@ func (m *SessionManager) ReissueAccess(ctx context.Context, sid string, scopes [
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	return m.issueAccess(s, scopes)
+	return m.issueAccess(ctx, s, scopes)
 }
 
 // RevokeAllExcept revokes every session indexed on the principal —
@@ -564,7 +580,10 @@ func (m *SessionManager) RevokeAllExcept(ctx context.Context, accountID int64, u
 }
 
 // issueAccess mints the 15-minute JWT bound to the session id.
-func (m *SessionManager) issueAccess(s Session, scopes []string) (string, time.Time, error) {
+func (m *SessionManager) issueAccess(ctx context.Context, s Session, scopes []string) (string, time.Time, error) {
+	if m.augment != nil {
+		scopes = m.augment(ctx, s.UserID, scopes)
+	}
 	tok, claims, err := m.issuer.Issue(s.UserID, IssueOptions{
 		AccountID: s.AccountID,
 		SessionID: s.ID,

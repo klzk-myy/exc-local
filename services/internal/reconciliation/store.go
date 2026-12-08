@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"exchange/internal/db"
 	"exchange/pkg/decimal"
 	excerrors "exchange/pkg/errors"
 )
@@ -110,43 +111,40 @@ func (s *SolvencyPgStore) InsertSnapshot(ctx context.Context, snap *Snapshot, pr
 		return 0, excerrors.Wrap("INTERNAL_ERROR", "root decode", err)
 	}
 
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return 0, excerrors.Wrap("INTERNAL_ERROR", "snapshot tx begin", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
 	var id int64
-	err = tx.QueryRow(ctx, `
-		INSERT INTO solvency_snapshots
-		 (generated_at, leaf_count, merkle_root, liabilities, nostro_assets,
-		  reserve_ratios, solvent, signed_payload, signature,
-		  signer_fingerprint, signer_kind)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-		 RETURNING id`,
-		snap.GeneratedAt, snap.LeafCount, root[:], lj, aj, rj,
-		snap.Solvent, snap.SignedPayload, snap.Signature,
-		snap.SignerFingerprint, snap.SignerKind).Scan(&id)
-	if err != nil {
-		return 0, excerrors.Wrap("INTERNAL_ERROR", "snapshot insert", err)
-	}
-	for _, p := range proofs {
-		pj, err := json.Marshal(p.Path)
+	err = db.InSerializableTx(ctx, s.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			INSERT INTO solvency_snapshots
+			 (generated_at, leaf_count, merkle_root, liabilities, nostro_assets,
+			  reserve_ratios, solvent, signed_payload, signature,
+			  signer_fingerprint, signer_kind)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+			 RETURNING id`,
+			snap.GeneratedAt, snap.LeafCount, root[:], lj, aj, rj,
+			snap.Solvent, snap.SignedPayload, snap.Signature,
+			snap.SignerFingerprint, snap.SignerKind).Scan(&id)
 		if err != nil {
-			return 0, excerrors.Wrap("INTERNAL_ERROR", "proof path encode", err)
+			return excerrors.Wrap("INTERNAL_ERROR", "snapshot insert", err)
 		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO solvency_proofs
-			 (snapshot_id, account_id, currency, balance, salt,
-			  leaf_index, leaf_hash, path)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-			id, p.AccountID, p.Currency, p.Balance.String(), p.Salt[:],
-			p.LeafIndex, p.LeafHash[:], pj); err != nil {
-			return 0, excerrors.Wrap("INTERNAL_ERROR", "proof insert", err)
+		for _, p := range proofs {
+			pj, err := json.Marshal(p.Path)
+			if err != nil {
+				return excerrors.Wrap("INTERNAL_ERROR", "proof path encode", err)
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO solvency_proofs
+				 (snapshot_id, account_id, currency, balance, salt,
+				  leaf_index, leaf_hash, path)
+				 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+				id, p.AccountID, p.Currency, p.Balance.String(), p.Salt[:],
+				p.LeafIndex, p.LeafHash[:], pj); err != nil {
+				return excerrors.Wrap("INTERNAL_ERROR", "proof insert", err)
+			}
 		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, excerrors.Wrap("INTERNAL_ERROR", "snapshot commit", err)
+		return nil
+	})
+	if err != nil {
+		return 0, err
 	}
 	return id, nil
 }

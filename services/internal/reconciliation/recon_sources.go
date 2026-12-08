@@ -86,6 +86,47 @@ type PgTrade struct {
 	Price        decimal.Decimal
 }
 
+// ChTradeSource reads the ClickHouse analytics store for the TRADES
+// category's ch_* legs — the trade tape's downstream reporting
+// projection. nil → every ch_* leg INCONCLUSIVE (an unwired reporting
+// store is loud, never a silent pass).
+type ChTradeSource interface {
+	// ChTrades returns every analytics-store trade row (deduped by
+	// trade_id — ReplacingMergeTree may hold pre-merge versions).
+	ChTrades(ctx context.Context) ([]ChTrade, error)
+	// ChCandleChecks samples completed 1m buckets: for each sampled
+	// (symbol, bucket) the trades-table recompute sits beside the
+	// persisted ohlcv_1m row — either side nil means that ETL path
+	// never produced the bucket (itself a divergence).
+	ChCandleChecks(ctx context.Context, bound time.Time,
+		perSymbol int) ([]ChCandlePair, error)
+}
+
+// ChTrade is one analytics-store trade row.
+type ChTrade struct {
+	ID           int64
+	InstrumentID int64
+	Symbol       string
+	Quantity     decimal.Decimal
+}
+
+// ChBucket is one minute bucket of trade aggregates — either the
+// trades-table recompute or the persisted ohlcv_1m row.
+type ChBucket struct {
+	Volume     decimal.Decimal
+	TradeCount int64
+	High       decimal.Decimal
+	Low        decimal.Decimal
+}
+
+// ChCandlePair joins the two independent ETL paths for one bucket.
+type ChCandlePair struct {
+	Symbol string
+	Bucket time.Time
+	Trades *ChBucket // nil → trades table has no fills for the bucket
+	Candle *ChBucket // nil → ohlcv_1m has no row for the bucket
+}
+
 // ---------------------------------------------------------------------------
 // ACKNOWLEDGMENTS — permanent-gap registry behind wal_vs_pg misses.
 // ---------------------------------------------------------------------------
@@ -798,8 +839,10 @@ func (l *PgLegs) FeeRevenue(ctx context.Context) ([]FeeRevenueRow, error) {
 
 // DefaultCheckers builds the Task 13.3.2 checker set over the production
 // seams. stmt may be nil — the statement leg then reports INCONCLUSIVE
-// (ruling R3).
-func DefaultCheckers(l *PgLegs, wal walSource, stmt StatementSource) []Checker {
+// (ruling R3). ch may be nil — the ch_* legs then report INCONCLUSIVE
+// (an unwired reporting store is loud, never a silent pass).
+func DefaultCheckers(l *PgLegs, wal walSource, stmt StatementSource,
+	ch ChTradeSource) []Checker {
 	if wal == nil {
 		wal = replayWalSource{}
 	}
@@ -807,7 +850,7 @@ func DefaultCheckers(l *PgLegs, wal walSource, stmt StatementSource) []Checker {
 		BalancesChecker{Src: l},
 		PositionsChecker{Src: l, Wal: wal},
 		OrdersChecker{Src: l, Wal: wal, Acks: l},
-		TradesChecker{Src: l, Wal: wal, Acks: l},
+		TradesChecker{Src: l, Wal: wal, Acks: l, Ch: ch},
 		FundingChecker{Src: l, Statements: stmt},
 		SettlementChecker{Src: l},
 		FeesChecker{Src: l},

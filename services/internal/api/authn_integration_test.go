@@ -218,7 +218,7 @@ func TestAuthnIntegration(t *testing.T) {
 	}
 
 	// api-key create WITHOUT 2FA elevation → TWO_FACTOR_REQUIRED.
-	kc, kl, _ := AccountAPIKeys(rig.keys)
+	kc, kl, _ := AccountAPIKeys(rig.keys, nil)
 	rec = post(t, auth.RequireTwoFactor()(kc), map[string]any{
 		"label": "it-key", "scopes": []string{"read"},
 	}, &claims)

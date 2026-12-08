@@ -1530,7 +1530,15 @@ func nextExpiryTick(now time.Time) time.Time {
 // ---------------------------------------------------------------------------
 
 func (s *OptionService) inTx(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	// fn bodies append audit-chain links — hold the session-scoped append
+	// lock before BEGIN so the serializable snapshot sees every committed
+	// append (audit.AcquireAppendConn).
+	conn, release, err := audit.AcquireAppendConn(ctx, s.pool)
+	if err != nil {
+		return err
+	}
+	defer release()
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
 		return fmt.Errorf("lifecycle tx begin: %w", err)
 	}

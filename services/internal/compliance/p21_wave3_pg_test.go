@@ -446,6 +446,28 @@ func TestTaxReportLifecycle(t *testing.T) {
 	// TAX_REPORT_DATA_INCOMPLETE — that refusal IS the assertion.
 	// A fresh report_year per run keeps the (regime, year, jurisdiction)
 	// key collision-free — a prior SUBMITTED run must refuse regenerate.
+	//
+	// The FATCA fail-closed rule (US person without a TIN aborts the run)
+	// is correct spec behaviour — so a dev DB that already contains a
+	// US-resident account without a TIN-bearing cert (e.g. the seedadmin
+	// bootstrap user) poisons the precondition, not the assertion. Give
+	// every such pre-existing account a VALIDATED W-9 so the lifecycle
+	// below is exercisable; on a clean DB the INSERT matches nothing.
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO tax_self_certifications
+			(account_id, form_type, tin, tin_country, tin_kind,
+			 status, validated_at, tin_validated_at)
+		SELECT a.id, 'W-9', '123-45-6789', 'US', 'SSN',
+		       'VALIDATED', now(), now()
+		  FROM accounts a JOIN users u ON u.id = a.user_id
+		 WHERE (u.country = 'US' OR EXISTS (
+		           SELECT 1 FROM tax_self_certifications w
+		            WHERE w.account_id = a.id AND w.form_type = 'W-9'))
+		   AND NOT EXISTS (SELECT 1 FROM tax_self_certifications t
+		                    WHERE t.account_id = a.id
+		                      AND t.tin IS NOT NULL AND t.tin <> '')`); err != nil {
+		t.Fatalf("fatca precondition certs: %v", err)
+	}
 	year := 2060 + int(time.Now().UnixNano()%40)
 	run, err := svc.Generate(ctx, "FATCA", year, "US", 1)
 	if err != nil {

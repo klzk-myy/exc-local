@@ -35,6 +35,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"exchange/pkg/decimal"
@@ -89,6 +90,13 @@ type ReconCheck struct {
 	Actual   decimal.Decimal `json:"actual"`
 	Variance decimal.Decimal `json:"variance"`
 	OK       bool            `json:"ok"`
+}
+
+// querier is satisfied by *pgxpool.Pool and pgx.Tx — the reconciliation
+// legs run inside one REPEATABLE READ tx so GL and live sub-ledgers are
+// read from the same snapshot.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
 // TrialBalanceService computes and persists the daily trial balance and
@@ -254,15 +262,28 @@ func (s *TrialBalanceService) Persist(ctx context.Context, tb *TrialBalance) err
 //	fee_income      — Σ wallet-side FEE credits (all accounts) vs
 //	                  4010/4030_* revenue net credit balances.
 func (s *TrialBalanceService) Reconcile(ctx context.Context, day time.Time) ([]ReconCheck, error) {
-	cutoff := normalizeUTCDate(day).AddDate(0, 0, 1)
+	// Reconcile as of run time: balances / nostro_accounts / insurance_fund
+	// are live-only sub-ledgers with no as-of form, so bounding the GL side
+	// by the business-date close while reading them live makes every
+	// post-close posting a false variance. `day` labels the business date
+	// the run certifies; the comparison itself must be current-state on
+	// both sides. One REPEATABLE READ snapshot keeps the GL and
+	// sub-ledger reads consistent with each other (a posting landing
+	// between the two query families must not straddle the check).
+	cutoff := s.now().UTC()
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		return nil, fmt.Errorf("trialbalance: recon tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	var out []ReconCheck
 
 	// client balances vs 2010 liability
-	gl2010, err := s.glNetByPrefix(ctx, "2010_CUSTOMER_LIABILITY", cutoff, false)
+	gl2010, err := s.glNetByPrefix(ctx, tx, "2010_CUSTOMER_LIABILITY", cutoff, false)
 	if err != nil {
 		return nil, err
 	}
-	sub, err := s.subLedgerSum(ctx,
+	sub, err := s.subLedgerSum(ctx, tx,
 		`SELECT currency, SUM(total)::text FROM balances GROUP BY currency`)
 	if err != nil {
 		return nil, fmt.Errorf("trialbalance: balances subledger: %w", err)
@@ -270,11 +291,11 @@ func (s *TrialBalanceService) Reconcile(ctx context.Context, day time.Time) ([]R
 	out = append(out, mergeChecks("client_balances", gl2010, sub)...)
 
 	// nostro vs 1010 asset
-	gl1010, err := s.glNetByPrefix(ctx, "1010_NOSTRO", cutoff, true)
+	gl1010, err := s.glNetByPrefix(ctx, tx, "1010_NOSTRO", cutoff, true)
 	if err != nil {
 		return nil, err
 	}
-	sub, err = s.subLedgerSum(ctx,
+	sub, err = s.subLedgerSum(ctx, tx,
 		`SELECT currency, SUM(balance)::text FROM nostro_accounts
 		  WHERE status = 'ACTIVE' GROUP BY currency`)
 	if err != nil {
@@ -283,11 +304,11 @@ func (s *TrialBalanceService) Reconcile(ctx context.Context, day time.Time) ([]R
 	out = append(out, mergeChecks("nostro", gl1010, sub)...)
 
 	// insurance fund vs 2210 liability
-	gl2210, err := s.glNetByPrefix(ctx, "2210_INSURANCE_FUND_LIABILITY", cutoff, false)
+	gl2210, err := s.glNetByPrefix(ctx, tx, "2210_INSURANCE_FUND_LIABILITY", cutoff, false)
 	if err != nil {
 		return nil, err
 	}
-	sub, err = s.subLedgerSum(ctx,
+	sub, err = s.subLedgerSum(ctx, tx,
 		`SELECT currency, SUM(balance)::text FROM insurance_fund GROUP BY currency`)
 	if err != nil {
 		return nil, fmt.Errorf("trialbalance: insurance fund subledger: %w", err)
@@ -295,11 +316,11 @@ func (s *TrialBalanceService) Reconcile(ctx context.Context, day time.Time) ([]R
 	out = append(out, mergeChecks("insurance_fund", gl2210, sub)...)
 
 	// fee income: wallet FEE credits vs 4010+4030 revenue
-	glFees, err := s.glFeeRevenue(ctx, cutoff)
+	glFees, err := s.glFeeRevenue(ctx, tx, cutoff)
 	if err != nil {
 		return nil, err
 	}
-	sub, err = s.subLedgerSum(ctx, `
+	sub, err = s.subLedgerSum(ctx, tx, `
 		SELECT currency, SUM(amount)::text FROM ledger_entries
 		WHERE entry_type = 'FEE' AND direction = 'CREDIT' AND posted_at < $1
 		GROUP BY currency`, cutoff)
@@ -322,12 +343,12 @@ func (s *TrialBalanceService) Reconcile(ctx context.Context, day time.Time) ([]R
 // debit−credit balance (asset convention); false returns credit−debit
 // (liability/equity convention — the value a credit-side account
 // "carries").
-func (s *TrialBalanceService) glNetByPrefix(ctx context.Context, prefix string, cutoff time.Time, debitNormal bool) (map[string]decimal.Decimal, error) {
+func (s *TrialBalanceService) glNetByPrefix(ctx context.Context, q querier, prefix string, cutoff time.Time, debitNormal bool) (map[string]decimal.Decimal, error) {
 	sign := "ll.debit_amount - ll.credit_amount"
 	if !debitNormal {
 		sign = "ll.credit_amount - ll.debit_amount"
 	}
-	rows, err := s.pool.Query(ctx, fmt.Sprintf(`
+	rows, err := q.Query(ctx, fmt.Sprintf(`
 		SELECT ll.currency, COALESCE(SUM(%s),0)::text
 		FROM ledger_lines ll
 		JOIN journal_entries je ON je.id = ll.journal_entry_id
@@ -342,8 +363,8 @@ func (s *TrialBalanceService) glNetByPrefix(ctx context.Context, prefix string, 
 
 // glFeeRevenue sums net credit balances of 4010_TRADING_FEE_REVENUE and
 // 4030_COMMISSION_REVENUE through cutoff.
-func (s *TrialBalanceService) glFeeRevenue(ctx context.Context, cutoff time.Time) (map[string]decimal.Decimal, error) {
-	rows, err := s.pool.Query(ctx, `
+func (s *TrialBalanceService) glFeeRevenue(ctx context.Context, q querier, cutoff time.Time) (map[string]decimal.Decimal, error) {
+	rows, err := q.Query(ctx, `
 		SELECT ll.currency, COALESCE(SUM(ll.credit_amount - ll.debit_amount),0)::text
 		FROM ledger_lines ll
 		JOIN journal_entries je ON je.id = ll.journal_entry_id
@@ -358,8 +379,8 @@ func (s *TrialBalanceService) glFeeRevenue(ctx context.Context, cutoff time.Time
 	return scanDecMap(rows)
 }
 
-func (s *TrialBalanceService) subLedgerSum(ctx context.Context, q string, args ...any) (map[string]decimal.Decimal, error) {
-	rows, err := s.pool.Query(ctx, q, args...)
+func (s *TrialBalanceService) subLedgerSum(ctx context.Context, q querier, sql string, args ...any) (map[string]decimal.Decimal, error) {
+	rows, err := q.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}

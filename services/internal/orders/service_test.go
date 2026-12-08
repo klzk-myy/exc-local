@@ -317,6 +317,9 @@ type fakeSubmitter struct {
 	fail    bool
 	pending *pendingConfirms
 	store   *fakeStore
+	// rejectNew emulates an engine admission reject: OrderNew produces a
+	// terminal OrderCancel echo (accepted=false) instead of an ack.
+	rejectNew bool
 }
 
 func (f *fakeSubmitter) Send(_ context.Context, _ uint16, payload []byte) error {
@@ -325,14 +328,39 @@ func (f *fakeSubmitter) Send(_ context.Context, _ uint16, payload []byte) error 
 	}
 	f.sent = append(f.sent, payload)
 	ev := ipc.DecodeEvent(payload)
-	if ev != nil && ev.TypeType() == wire.EventTypeOrderCancel {
-		var t flatbuffers.Table
+	if ev == nil {
+		return nil
+	}
+	var t flatbuffers.Table
+	switch ev.TypeType() {
+	case wire.EventTypeOrderCancel:
 		if ev.Type(&t) {
 			oc := &wire.OrderCancel{}
 			oc.Init(t.Bytes, t.Pos)
-			_ = f.store.ApplyCancel(context.Background(), int64(oc.OrderId()))
+			if f.store != nil {
+				_ = f.store.ApplyCancel(context.Background(), int64(oc.OrderId()))
+			}
 			if f.pending != nil {
 				f.pending.resolve(oc.OrderId())
+			}
+		}
+	case wire.EventTypeOrderNew:
+		// Engine end of the submit-ack gate: decode the order id and
+		// resolve the pending submit accepted, exactly as the out-ring
+		// OrderAck would after a WAL-committed admission. rejectNew
+		// inverts it — the engine's terminal OrderCancel echo.
+		if ev.Type(&t) {
+			on := &wire.OrderNew{}
+			on.Init(t.Bytes, t.Pos)
+			if f.store != nil {
+				if f.rejectNew {
+					_ = f.store.ApplyCancel(context.Background(), int64(on.OrderId()))
+				} else {
+					_ = f.store.MarkActive(context.Background(), int64(on.OrderId()))
+				}
+			}
+			if f.pending != nil {
+				f.pending.resolveSubmit(on.OrderId(), !f.rejectNew, 7)
 			}
 		}
 	}
@@ -392,6 +420,67 @@ func newSvc(t *testing.T, st *fakeStore, sub *fakeSubmitter) *Service {
 }
 
 // ---- tests -----------------------------------------------------------------
+
+// silentSubmitter never resolves pending submits — the dead-shard /
+// namespace-split / unrouted-instrument shape that made orders read
+// ACTIVE while resting nowhere before the submit-ack gate.
+type silentSubmitter struct{ fakeSubmitter }
+
+func (s *silentSubmitter) Send(_ context.Context, _ uint16, payload []byte) error {
+	s.sent = append(s.sent, payload)
+	return nil
+}
+
+// TestSubmitAckTimeoutRejects — no engine verdict inside the window =>
+// GATEWAY_TIMEOUT_MATCHING_ENGINE and the row marks REJECTED, never
+// ACTIVE. The engine state is unknown; the client must not read a
+// phantom resting order.
+func TestSubmitAckTimeoutRejects(t *testing.T) {
+	st := newFakeStore()
+	sub := &silentSubmitter{}
+	shards, err := config.LoadShardMap("")
+	if err != nil {
+		t.Fatalf("shard map: %v", err)
+	}
+	svc, err := NewService(Options{
+		Store: st, Submitter: sub, ShardMap: shards,
+		KillSwitch: openKill{}, Breakers: openBreakers{},
+		Product:    openProduct{},
+		AckTimeout: 50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	sub.pending = svc.Pending()
+	sub.store = st
+
+	_, err = svc.Submit(context.Background(), st.acct, submitReq())
+	if ce, ok := err.(*excerrors.Error); !ok ||
+		ce.Code != "GATEWAY_TIMEOUT_MATCHING_ENGINE" {
+		t.Fatalf("expected GATEWAY_TIMEOUT_MATCHING_ENGINE, got %v", err)
+	}
+	for _, o := range st.orders {
+		if o.Status == "ACTIVE" {
+			t.Fatalf("unacked order read ACTIVE (phantom)")
+		}
+		if o.Status != "REJECTED" {
+			t.Fatalf("expected REJECTED after ack timeout, got %s", o.Status)
+		}
+	}
+}
+
+// TestSubmitRejectEchoResolves — an OrderCancel echo reaching a pending
+// submit (engine admission reject) resolves it unaccepted: the row is
+// REJECTED and the caller sees ORDER_REJECTED, not a timeout.
+func TestSubmitRejectEchoResolves(t *testing.T) {
+	st := newFakeStore()
+	sub := &fakeSubmitter{rejectNew: true}
+	svc := newSvc(t, st, sub)
+	_, err := svc.Submit(context.Background(), st.acct, submitReq())
+	if ce, ok := err.(*excerrors.Error); !ok || ce.Code != "ORDER_REJECTED" {
+		t.Fatalf("expected ORDER_REJECTED, got %v", err)
+	}
+}
 
 func TestSubmitHappyPathAndDedup(t *testing.T) {
 	st := newFakeStore()

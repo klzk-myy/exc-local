@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/quickfixgo/quickfix"
 
+	"exchange/internal/db"
 	"exchange/internal/pamm"
 	"exchange/pkg/decimal"
 	excerrors "exchange/pkg/errors"
@@ -820,6 +821,64 @@ type event struct {
 	payload map[string]any
 }
 
+// inTx runs fn inside one SERIALIZABLE transaction on the fix_allocations
+// row entityID, serialized by a session-scoped advisory lock keyed on that
+// row — same lock-before-BEGIN pattern as audit.AcquireAppendConn: a
+// serializable snapshot pinned before the lock grants can read a stale
+// MAX(seq) in appendEvents, and whole-tx retries alone do not converge
+// under sustained same-entity writer bursts. entityID <= 0 means "no
+// entity lock" (fresh rows have no event-seq contention). The retry ladder
+// (spec §5.40) still covers residual cross-entity serialization errors.
+func (s *AllocationStore) inTx(ctx context.Context, entityID int64, fn func(tx pgx.Tx) error) error {
+	var conn *pgxpool.Conn
+	var release func()
+	if entityID > 0 {
+		var err error
+		conn, release, err = db.AcquireSessionLockText(ctx, s.pool,
+			fmt.Sprintf("fix.alloc_events:%d", entityID))
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	var lastErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		var tx pgx.Tx
+		var err error
+		if conn != nil {
+			tx, err = conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		} else {
+			tx, err = s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		}
+		if err != nil {
+			return err
+		}
+		if err = fn(tx); err == nil {
+			if err = tx.Commit(ctx); err == nil {
+				return nil
+			}
+		}
+		_ = tx.Rollback(ctx)
+		lastErr = err
+		if !db.IsRetryableConflict(err) {
+			return err
+		}
+	}
+	return excerrors.Wrap("TRANSACTION_CONFLICT_RETRY_EXHAUSTED",
+		"fix allocation transaction failed after 3 attempts", lastErr)
+}
+
+// entityID resolves the immutable row id behind an alloc_id so callers can
+// key the session lock; no row means no lock (the tx emits the coded error).
+func (s *AllocationStore) allocationRowID(ctx context.Context, allocID string) int64 {
+	var id int64
+	if err := s.pool.QueryRow(ctx,
+		`SELECT id FROM fix_allocations WHERE alloc_id=$1`, allocID).Scan(&id); err != nil {
+		return 0
+	}
+	return id
+}
+
 // appendEvents appends audit rows with per-allocation monotonic seq.
 func appendEvents(ctx context.Context, tx pgx.Tx, allocID int64, actor string, evs ...event) error {
 	var seq int
@@ -843,84 +902,75 @@ func appendEvents(ctx context.Context, tx pgx.Tx, allocID int64, actor string, e
 // and commits its replacement (Task 18.3.13 REPLACE). Settlement-locked or
 // non-ACCEPTED instructions are rejected ALLOCATION_INVALID.
 func (s *AllocationStore) Supersede(ctx context.Context, refAllocID string, repl *Allocation, legs []AllocationLeg) error {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	prevID, err := lockAmendable(ctx, tx, refAllocID)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE fix_allocations SET status='REPLACED', updated_at=now() WHERE id=$1`, prevID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE fix_allocation_legs SET leg_status='CANCELLED' WHERE allocation_id=$1`, prevID); err != nil {
-		return err
-	}
-	if err := appendEvents(ctx, tx, prevID, repl.SessionID,
-		event{EvSuperseded, map[string]any{"superseded_by": repl.AllocID}}); err != nil {
-		return err
-	}
-	refs, _ := json.Marshal(repl.ExecRefs)
-	err = tx.QueryRow(ctx,
-		`INSERT INTO fix_allocations
-		  (alloc_id, ref_alloc_id, alloc_trans_type, method, status, session_id,
-		   master_account_id, symbol, side, exec_qty, exec_refs, reject_reason)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-		 RETURNING id, created_at, updated_at`,
-		repl.AllocID, refAllocID, int(repl.TransType), string(repl.Method),
-		string(repl.Status), repl.SessionID, repl.MasterAccountID, repl.Symbol,
-		nilIfByte(repl.Side), repl.ExecQty.String(), refs, nilIfEmpty(repl.RejectReason)).
-		Scan(&repl.ID, &repl.CreatedAt, &repl.UpdatedAt)
-	if err != nil {
-		return fmt.Errorf("fix: insert replacement %s: %w", repl.AllocID, err)
-	}
-	repl.Legs = legs
-	if err := insertLegs(ctx, tx, repl); err != nil {
-		return err
-	}
-	for i := range repl.Legs {
-		repl.Legs[i].ChildExecID = fmt.Sprintf("ALLOC-%d-%d", repl.ID, repl.Legs[i].LegNo)
-	}
-	if err := stampChildExecIDs(ctx, tx, repl); err != nil {
-		return err
-	}
-	if err := appendEvents(ctx, tx, repl.ID, repl.SessionID,
-		event{EvReceived, map[string]any{"alloc_id": repl.AllocID, "trans_type": int(repl.TransType), "supersedes": refAllocID}},
-		event{EvAccepted, map[string]any{"legs": len(repl.Legs)}}); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return s.inTx(ctx, s.allocationRowID(ctx, refAllocID), func(tx pgx.Tx) error {
+		prevID, err := lockAmendable(ctx, tx, refAllocID)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE fix_allocations SET status='REPLACED', updated_at=now() WHERE id=$1`, prevID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE fix_allocation_legs SET leg_status='CANCELLED' WHERE allocation_id=$1`, prevID); err != nil {
+			return err
+		}
+		if err := appendEvents(ctx, tx, prevID, repl.SessionID,
+			event{EvSuperseded, map[string]any{"superseded_by": repl.AllocID}}); err != nil {
+			return err
+		}
+		refs, _ := json.Marshal(repl.ExecRefs)
+		err = tx.QueryRow(ctx,
+			`INSERT INTO fix_allocations
+			  (alloc_id, ref_alloc_id, alloc_trans_type, method, status, session_id,
+			   master_account_id, symbol, side, exec_qty, exec_refs, reject_reason)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+			 RETURNING id, created_at, updated_at`,
+			repl.AllocID, refAllocID, int(repl.TransType), string(repl.Method),
+			string(repl.Status), repl.SessionID, repl.MasterAccountID, repl.Symbol,
+			nilIfByte(repl.Side), repl.ExecQty.String(), refs, nilIfEmpty(repl.RejectReason)).
+			Scan(&repl.ID, &repl.CreatedAt, &repl.UpdatedAt)
+		if err != nil {
+			return fmt.Errorf("fix: insert replacement %s: %w", repl.AllocID, err)
+		}
+		repl.Legs = legs
+		if err := insertLegs(ctx, tx, repl); err != nil {
+			return err
+		}
+		for i := range repl.Legs {
+			repl.Legs[i].ChildExecID = fmt.Sprintf("ALLOC-%d-%d", repl.ID, repl.Legs[i].LegNo)
+		}
+		if err := stampChildExecIDs(ctx, tx, repl); err != nil {
+			return err
+		}
+		if err := appendEvents(ctx, tx, repl.ID, repl.SessionID,
+			event{EvReceived, map[string]any{"alloc_id": repl.AllocID, "trans_type": int(repl.TransType), "supersedes": refAllocID}},
+			event{EvAccepted, map[string]any{"legs": len(repl.Legs)}}); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // Cancel marks an ACCEPTED instruction CANCELLED with legs CANCELLED
 // (Task 18.3.13 CANCEL). Returns the updated row set.
 func (s *AllocationStore) Cancel(ctx context.Context, allocID, reason string) (*Allocation, error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	id, err := lockAmendable(ctx, tx, allocID)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE fix_allocations SET status='CANCELLED', updated_at=now() WHERE id=$1`, id); err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE fix_allocation_legs SET leg_status='CANCELLED' WHERE allocation_id=$1`, id); err != nil {
-		return nil, err
-	}
-	if err := appendEvents(ctx, tx, id, "fix.allocation",
-		event{EvCancelled, map[string]any{"reason": reason}}); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := s.inTx(ctx, s.allocationRowID(ctx, allocID), func(tx pgx.Tx) error {
+		id, err := lockAmendable(ctx, tx, allocID)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE fix_allocations SET status='CANCELLED', updated_at=now() WHERE id=$1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE fix_allocation_legs SET leg_status='CANCELLED' WHERE allocation_id=$1`, id); err != nil {
+			return err
+		}
+		return appendEvents(ctx, tx, id, "fix.allocation",
+			event{EvCancelled, map[string]any{"reason": reason}})
+	}); err != nil {
 		return nil, err
 	}
 	a, err := s.LoadByAllocID(ctx, allocID)
@@ -1011,15 +1061,9 @@ func (s *AllocationStore) loadLegs(ctx context.Context, allocID int64) ([]Alloca
 
 // AppendEvent appends an audit row (public seam for propagation records).
 func (s *AllocationStore) AppendEvent(ctx context.Context, allocID int64, eventType string, payload map[string]any, actor string) error {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := appendEvents(ctx, tx, allocID, actor, event{eventType, payload}); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return s.inTx(ctx, allocID, func(tx pgx.Tx) error {
+		return appendEvents(ctx, tx, allocID, actor, event{eventType, payload})
+	})
 }
 
 // Events returns the immutable audit trail for one instruction.

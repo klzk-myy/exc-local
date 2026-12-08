@@ -120,6 +120,40 @@ func (l *SubmissionsLedger) Insert(ctx context.Context, r *TransportRow) error {
 	})
 }
 
+// ReclaimParked converts a parked ENDPOINT_UNCONFIGURED transport row
+// into the wire attempt the dispatcher is about to make: the artifact
+// never reached a wire, so the (report_submission_id, attempt) slot it
+// occupies can honestly serve this attempt once a client exists.
+// Conditional on the row still carrying the parked marker — a false
+// return means a concurrent write already turned it into a real
+// attempt and the caller should treat the artifact as ledgered.
+func (l *SubmissionsLedger) ReclaimParked(ctx context.Context, r *TransportRow) (bool, error) {
+	var ok bool
+	err := pgx.BeginFunc(ctx, l.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE regulatory_submissions
+			   SET destination_endpoint=$2, batch_id=$3,
+			       payload=$4, payload_xml=$5, payload_hash=$6,
+			       schema_name=$7, schema_version=$8,
+			       ack_status='PENDING', error_code=NULL, error_detail=NULL,
+			       next_attempt_at=NULL, updated_at=now()
+			 WHERE id=$1 AND error_code='ENDPOINT_UNCONFIGURED'`,
+			r.ID, r.DestinationEndpoint, nilStr2(r.BatchID), r.Payload,
+			nilStr2(r.PayloadXML), r.PayloadHash,
+			nilStr2(r.SchemaName), nilStr2(r.SchemaVersion))
+		if err != nil {
+			return fmt.Errorf("regreport: reclaim parked %d: %w", r.ID, err)
+		}
+		ok = tag.RowsAffected() == 1
+		if !ok {
+			return nil
+		}
+		_, err = audit.Append(ctx, tx, "regulatory_submissions", &r.ID, "UPDATE", nil)
+		return err
+	})
+	return ok, err
+}
+
 // LatestFor returns the newest transport row for an artifact (or nil).
 func (l *SubmissionsLedger) LatestFor(ctx context.Context, reportSubmissionID int64) (*TransportRow, error) {
 	r, err := scanTransport(l.Pool.QueryRow(ctx,

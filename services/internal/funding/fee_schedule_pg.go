@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"exchange/internal/admin"
+	"exchange/internal/audit"
 	"exchange/pkg/decimal"
 )
 
@@ -284,7 +285,12 @@ func insertFeeTier(ctx context.Context, tx pgx.Tx, t FundingFeeTier) (*FundingFe
 // CreateFeeTier inserts version 1 of a schedule group + audit atomically.
 func (s *PgFeeScheduleStore) CreateFeeTier(ctx context.Context, t FundingFeeTier,
 	actor FeeAdminActor) (*FundingFeeTier, error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	conn, release, err := audit.AcquireAppendConn(ctx, s.pool)
+	if err != nil {
+		return nil, wrapCode("INTERNAL_ERROR", "fee tier audit lock", err)
+	}
+	defer release()
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
 		return nil, wrapCode("INTERNAL_ERROR", "fee tier tx", err)
 	}
@@ -308,7 +314,12 @@ func (s *PgFeeScheduleStore) CreateFeeTier(ctx context.Context, t FundingFeeTier
 // row's group + audit atomically.
 func (s *PgFeeScheduleStore) CreateFeeTierVersion(ctx context.Context, id int64,
 	t FundingFeeTier, actor FeeAdminActor) (*FundingFeeTier, error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	conn, release, err := audit.AcquireAppendConn(ctx, s.pool)
+	if err != nil {
+		return nil, wrapCode("INTERNAL_ERROR", "fee tier audit lock", err)
+	}
+	defer release()
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
 		return nil, wrapCode("INTERNAL_ERROR", "fee tier tx", err)
 	}
@@ -343,7 +354,12 @@ func (s *PgFeeScheduleStore) CreateFeeTierVersion(ctx context.Context, id int64,
 // (nil, nil) for unknown ids; a repeat retire is a coded conflict.
 func (s *PgFeeScheduleStore) RetireFeeTier(ctx context.Context, id int64,
 	actor FeeAdminActor) (*FundingFeeTier, error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	conn, release, err := audit.AcquireAppendConn(ctx, s.pool)
+	if err != nil {
+		return nil, wrapCode("INTERNAL_ERROR", "fee tier audit lock", err)
+	}
+	defer release()
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
 		return nil, wrapCode("INTERNAL_ERROR", "fee tier tx", err)
 	}

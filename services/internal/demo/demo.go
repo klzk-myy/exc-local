@@ -54,6 +54,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"exchange/internal/admin"
+	"exchange/internal/audit"
 	"exchange/pkg/decimal"
 	excerrors "exchange/pkg/errors"
 )
@@ -475,7 +476,15 @@ func (s *Service) expireOneTx(ctx context.Context, r expiredRow,
 
 func (s *Service) expireOneTxOnce(ctx context.Context, r expiredRow,
 	now time.Time, closureID string, cancelled int) (bool, error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	// admin.Log below chains an audit row in this tx — hold the
+	// session-scoped append lock before BEGIN so the serializable
+	// snapshot sees every committed append (audit.AcquireAppendConn).
+	conn, release, err := audit.AcquireAppendConn(ctx, s.pool)
+	if err != nil {
+		return false, excerrors.Wrap("INTERNAL_ERROR", "demo: expire audit lock", err)
+	}
+	defer release()
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
 		return false, excerrors.Wrap("INTERNAL_ERROR", "demo: expire tx begin", err)
 	}

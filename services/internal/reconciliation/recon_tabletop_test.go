@@ -199,7 +199,7 @@ func TestTabletopReconMismatch(t *testing.T) {
 		Alerter: NewDurableOpsAlerter(pool, nil),
 		Halter:  NewPgHalter(pool, rdb),
 		Logf:    func(string, ...any) {},
-	}, DefaultCheckers(NewPgLegs(pool), nil, nil))
+	}, DefaultCheckers(NewPgLegs(pool), nil, nil, nil))
 	if err != nil {
 		t.Fatalf("engine: %v", err)
 	}

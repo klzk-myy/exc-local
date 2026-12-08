@@ -24,7 +24,10 @@
 // both backends fail.
 package ratelimit
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Tier is the caller's rate-limit class (spec §8.3 five tiers plus the
 // Admin identity named in Task 5.3.27, which shares the Institutional
@@ -105,7 +108,7 @@ func EffectiveRate(s Spec, multiplier float64) int64 {
 // ParseTier maps a stored tier name (accounts→fee_tiers.tier_name or an
 // API-key tier label) to a Tier. Unknown names fail closed to Public.
 func ParseTier(name string) Tier {
-	switch t := Tier(name); t {
+	switch t := Tier(strings.ToLower(name)); t {
 	case TierPublic, TierBasic, TierStandard,
 		TierProfessional, TierInstitutional, TierAdmin, TierDemo:
 		return t

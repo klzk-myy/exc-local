@@ -27,6 +27,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"exchange/internal/db"
 	"exchange/internal/ledger"
 	"exchange/pkg/decimal"
 )
@@ -291,31 +294,25 @@ func (s *WithdrawalService) Create(ctx context.Context, req CreateWithdrawalRequ
 		ReviewTier:       &tier,
 	}
 
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "withdrawal tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	ins, err := s.store.InsertWithdrawal(ctx, tx, w)
+	err = db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		ins, ierr := s.store.InsertWithdrawal(ctx, tx, w)
+		if ierr != nil {
+			return ierr
+		}
+		w = *ins
+		_, ierr = s.store.InsertConfirmation(ctx, tx, ConfirmationRow{
+			WithdrawalID: w.ID,
+			Method:       &confirmMethod,
+			TokenHash:    &tokenHash,
+			ExpiresAt:    expiresAt,
+		})
+		return ierr
+	})
 	if err != nil {
 		if stderrors.Is(err, ErrIdemConflict) {
-			_ = tx.Rollback(ctx)
 			return s.resolveReplay(ctx, req.AccountID, req.IdempotencyKey, ph)
 		}
 		return nil, err
-	}
-	w = *ins
-	if _, err := s.store.InsertConfirmation(ctx, tx, ConfirmationRow{
-		WithdrawalID: w.ID,
-		Method:       &confirmMethod,
-		TokenHash:    &tokenHash,
-		ExpiresAt:    expiresAt,
-	}); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "withdrawal commit", err)
 	}
 
 	// Reserve the funds — one ledger posting, never a direct balances
@@ -426,105 +423,117 @@ func (s *WithdrawalService) Confirm(ctx context.Context, req ConfirmWithdrawalRe
 		return nil, errf("INVALID_REQUEST", "method %q unsupported", method)
 	}
 
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "confirm tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	w, err := s.store.WithdrawalForUpdate(ctx, tx, req.WithdrawalID)
-	if err != nil {
-		return nil, err
-	}
-	if w.AccountID != req.AccountID {
-		return nil, errCode("FORBIDDEN", "withdrawal belongs to a different account")
-	}
-	// Idempotent re-confirm: already terminal-progressed states return the
-	// stored row rather than erroring.
-	if w.Status == FundingConfirmed || w.Status == FundingCompleted || w.Status == FundingPendingReview {
-		res := resultFromRow(w)
-		res.Replayed = true
-		_ = tx.Commit(ctx)
-		return res, nil
-	}
-	if w.Status != FundingPending {
-		return nil, errf("INVALID_LIFECYCLE_TRANSITION",
-			"withdrawal %d is %s — not confirmable", w.ID, w.Status)
-	}
-	conf, err := s.store.ConfirmationForUpdate(ctx, tx, w.ID)
-	if err != nil {
-		return nil, err
-	}
-	if conf.Status != "pending" {
-		return nil, errf("INVALID_LIFECYCLE_TRANSITION",
-			"confirmation for withdrawal %d is %s", w.ID, conf.Status)
-	}
-
-	// Window check first (canonical 15 minutes): late tokens cancel the
-	// withdrawal and release the hold — fail closed, never confirm.
-	if !s.clock().Before(conf.ExpiresAt) {
-		if err := s.store.SetConfirmationStatus(ctx, tx, conf.ID, "cancelled", 0, ""); err != nil {
-			return nil, err
+	var (
+		w         *WithdrawalRow
+		newStatus string
+		deadline  *time.Time
+		flags     []string
+		res       *WithdrawalResult
+		outErr    error
+	)
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		// Per-attempt outputs — a retried attempt that commits via a
+		// different branch must not see a prior attempt's residue.
+		res, outErr, newStatus, deadline, flags = nil, nil, "", nil, nil
+		var ierr error
+		w, ierr = s.store.WithdrawalForUpdate(ctx, tx, req.WithdrawalID)
+		if ierr != nil {
+			return ierr
 		}
-		if err := s.store.SetWithdrawalStatus(ctx, tx, w.ID, FundingAutoCancelled, nil, nil); err != nil {
-			return nil, err
+		if w.AccountID != req.AccountID {
+			return errCode("FORBIDDEN", "withdrawal belongs to a different account")
 		}
-		if err := tx.Commit(ctx); err != nil {
-			return nil, wrapCode("INTERNAL_ERROR", "auto-cancel commit", err)
+		// Idempotent re-confirm: already terminal-progressed states return
+		// the stored row rather than erroring.
+		if w.Status == FundingConfirmed || w.Status == FundingCompleted || w.Status == FundingPendingReview {
+			res = resultFromRow(w)
+			res.Replayed = true
+			return nil
 		}
-		s.releaseHold(ctx, w)
-		return nil, errf(CodeWithdrawalConfirmExpired,
-			"withdrawal %d confirmation window expired — request auto-cancelled", w.ID)
-	}
+		if w.Status != FundingPending {
+			return errf("INVALID_LIFECYCLE_TRANSITION",
+				"withdrawal %d is %s — not confirmable", w.ID, w.Status)
+		}
+		conf, ierr := s.store.ConfirmationForUpdate(ctx, tx, w.ID)
+		if ierr != nil {
+			return ierr
+		}
+		if conf.Status != "pending" {
+			return errf("INVALID_LIFECYCLE_TRANSITION",
+				"confirmation for withdrawal %d is %s", w.ID, conf.Status)
+		}
 
-	if conf.TokenHash == nil || *conf.TokenHash != sha256Hex([]byte(token)) {
-		return nil, errCode("INVALID_REQUEST", "invalid confirmation token")
-	}
+		// Window check first (canonical 15 minutes): late tokens cancel
+		// the withdrawal and release the hold — fail closed, never
+		// confirm. The cancel must COMMIT, so the coded error surfaces
+		// via outErr after the transaction rather than as fn's return.
+		if !s.clock().Before(conf.ExpiresAt) {
+			if ierr := s.store.SetConfirmationStatus(ctx, tx, conf.ID, "cancelled", 0, ""); ierr != nil {
+				return ierr
+			}
+			if ierr := s.store.SetWithdrawalStatus(ctx, tx, w.ID, FundingAutoCancelled, nil, nil); ierr != nil {
+				return ierr
+			}
+			outErr = errf(CodeWithdrawalConfirmExpired,
+				"withdrawal %d confirmation window expired — request auto-cancelled", w.ID)
+			return nil
+		}
 
-	tier := ReviewTierAuto
-	if w.ReviewTier != nil {
-		tier = *w.ReviewTier
-	}
-	now := s.clock().UTC()
-	var deadline *time.Time
-	newStatus := FundingConfirmed
-	if tier == ReviewTierPendingReview {
-		newStatus = FundingPendingReview
-		d := now.Add(ReviewWindow)
-		deadline = &d
-	}
+		if conf.TokenHash == nil || *conf.TokenHash != sha256Hex([]byte(token)) {
+			return errCode("INVALID_REQUEST", "invalid confirmation token")
+		}
 
-	// Phase-13.5 Task 13.5.3.3 — outbound sanctions screen. A wired
-	// screener screens every tier at confirm (the last point before the
-	// funds move); a hit parks the withdrawal in PENDING_REVIEW with the
-	// SANCTIONS_HIT flag — the documented review/halt disposition, same
-	// queue the >$50K tier lands in. A screener error fails closed with
-	// SANCTIONS_SERVICE_UNAVAILABLE and leaves the row PENDING. With no
-	// screener wired, the STANDARD tier escalates to PENDING_REVIEW
-	// flagged SANCTIONS_UNAVAILABLE — mirroring the deposit seam's
-	// fail-closed posture.
-	var flags []string
-	flag, serr := s.screenSanctions(ctx, w, tier)
-	if serr != nil {
-		return nil, serr
-	}
-	if flag != "" {
-		flags = append(flags, flag)
-		newStatus = FundingPendingReview
-		if deadline == nil {
+		tier := ReviewTierAuto
+		if w.ReviewTier != nil {
+			tier = *w.ReviewTier
+		}
+		now := s.clock().UTC()
+		newStatus = FundingConfirmed
+		if tier == ReviewTierPendingReview {
+			newStatus = FundingPendingReview
 			d := now.Add(ReviewWindow)
 			deadline = &d
 		}
-	}
 
-	if err := s.store.SetConfirmationStatus(ctx, tx, conf.ID, "confirmed", req.UserID, method); err != nil {
+		// Phase-13.5 Task 13.5.3.3 — outbound sanctions screen. A wired
+		// screener screens every tier at confirm (the last point before the
+		// funds move); a hit parks the withdrawal in PENDING_REVIEW with the
+		// SANCTIONS_HIT flag — the documented review/halt disposition, same
+		// queue the >$50K tier lands in. A screener error fails closed with
+		// SANCTIONS_SERVICE_UNAVAILABLE and leaves the row PENDING. With no
+		// screener wired, the STANDARD tier escalates to PENDING_REVIEW
+		// flagged SANCTIONS_UNAVAILABLE — mirroring the deposit seam's
+		// fail-closed posture.
+		flag, serr := s.screenSanctions(ctx, w, tier)
+		if serr != nil {
+			return serr
+		}
+		if flag != "" {
+			flags = append(flags, flag)
+			newStatus = FundingPendingReview
+			if deadline == nil {
+				d := now.Add(ReviewWindow)
+				deadline = &d
+			}
+		}
+
+		if ierr := s.store.SetConfirmationStatus(ctx, tx, conf.ID, "confirmed", req.UserID, method); ierr != nil {
+			return ierr
+		}
+		if ierr := s.store.SetWithdrawalStatus(ctx, tx, w.ID, newStatus, &now, deadline); ierr != nil {
+			return ierr
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	if err := s.store.SetWithdrawalStatus(ctx, tx, w.ID, newStatus, &now, deadline); err != nil {
-		return nil, err
+	if res != nil {
+		return res, nil
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "confirm commit", err)
+	if outErr != nil {
+		s.releaseHold(ctx, w)
+		return nil, outErr
 	}
 
 	if newStatus == FundingPendingReview && s.alerter != nil {
@@ -632,36 +641,40 @@ func (s *WithdrawalService) SweepExpired(ctx context.Context, limit int) (int, e
 // expireOne transitions one expired withdrawal to AUTO_CANCELLED inside a
 // SERIALIZABLE tx, then posts the hold-release journal.
 func (s *WithdrawalService) expireOne(ctx context.Context, withdrawalID int64) error {
-	tx, err := s.store.BeginTx(ctx)
+	var w *WithdrawalRow
+	expired := false
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		expired = false // reset per attempt — see Confirm above
+		var ierr error
+		w, ierr = s.store.WithdrawalForUpdate(ctx, tx, withdrawalID)
+		if ierr != nil {
+			return ierr
+		}
+		if w.Status != FundingPending {
+			return nil // raced a confirm — nothing to do
+		}
+		conf, ierr := s.store.ConfirmationForUpdate(ctx, tx, w.ID)
+		if ierr != nil {
+			return ierr
+		}
+		if conf.Status != "pending" || s.clock().Before(conf.ExpiresAt) {
+			return nil // not actually expired
+		}
+		if ierr := s.store.SetConfirmationStatus(ctx, tx, conf.ID, "cancelled", 0, ""); ierr != nil {
+			return ierr
+		}
+		if ierr := s.store.SetWithdrawalStatus(ctx, tx, w.ID, FundingAutoCancelled, nil, nil); ierr != nil {
+			return ierr
+		}
+		expired = true
+		return nil
+	})
 	if err != nil {
-		return wrapCode("INTERNAL_ERROR", "expire tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	w, err := s.store.WithdrawalForUpdate(ctx, tx, withdrawalID)
-	if err != nil {
 		return err
 	}
-	if w.Status != FundingPending {
-		return nil // raced a confirm — nothing to do
+	if expired {
+		s.releaseHold(ctx, w)
 	}
-	conf, err := s.store.ConfirmationForUpdate(ctx, tx, w.ID)
-	if err != nil {
-		return err
-	}
-	if conf.Status != "pending" || s.clock().Before(conf.ExpiresAt) {
-		return nil // not actually expired
-	}
-	if err := s.store.SetConfirmationStatus(ctx, tx, conf.ID, "cancelled", 0, ""); err != nil {
-		return err
-	}
-	if err := s.store.SetWithdrawalStatus(ctx, tx, w.ID, FundingAutoCancelled, nil, nil); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return wrapCode("INTERNAL_ERROR", "expire commit", err)
-	}
-	s.releaseHold(ctx, w)
 	return nil
 }
 

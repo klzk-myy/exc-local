@@ -264,13 +264,13 @@ func (s *RTS27Service) tradeDay(ctx context.Context, dayStart,
 	dayEnd time.Time) (map[int64]*dayStats, error) {
 	rows, err := s.ch.Query(ctx, `
 		SELECT instrument_id, symbol, count() AS fills,
-		       sum(qty), sum(price * qty), avg(price),
-		       min(price), max(price), quantile(0.5)(price),
+		       toFloat64(sum(qty)), toFloat64(sum(price * qty)), toFloat64(avg(price)),
+		       toFloat64(min(price)), toFloat64(max(price)), toFloat64(quantile(0.5)(price)),
 		       countIf(aggressor_side = 'BUY'),
 		       countIf(aggressor_side = 'SELL'),
 		       countIf(aggressor_side NOT IN ('BUY','SELL')),
-		       sumIf(qty, aggressor_side = 'BUY'),
-		       sumIf(qty, aggressor_side = 'SELL')
+		       toFloat64(sumIf(qty, aggressor_side = 'BUY')),
+		       toFloat64(sumIf(qty, aggressor_side = 'SELL'))
 		  FROM `+"exchange_analytics.trades"+`
 		 WHERE ts >= ? AND ts < ?
 		 GROUP BY instrument_id, symbol`, dayStart, dayEnd)
@@ -351,7 +351,7 @@ func (s *RTS27Service) fillLatency(ctx context.Context, dayStart,
 	dayEnd time.Time, stats map[int64]*dayStats) error {
 	rows, err := s.ch.Query(ctx, `
 		SELECT instrument_id, ts,
-		       if(aggressor_side = 'SELL', sell_order_id, buy_order_id)
+		       toInt64(if(aggressor_side = 'SELL', sell_order_id, buy_order_id))
 		         AS agg_order_id
 		  FROM `+"exchange_analytics.trades"+`
 		 WHERE ts >= ? AND ts < ? AND agg_order_id > 0`, dayStart, dayEnd)
@@ -440,8 +440,8 @@ func (s *RTS27Service) tcaDay(ctx context.Context, dayStart,
 	dayEnd time.Time, stats map[int64]*dayStats) error {
 	rows, err := s.ch.Query(ctx, `
 		SELECT instrument_id, count(),
-		       avg(slip_arrival_bps), quantile(0.5)(slip_arrival_bps),
-		       avg(slip_vwap_bps), avg(price_improvement_delta)
+		       toFloat64(avg(slip_arrival_bps)), toFloat64(quantile(0.5)(slip_arrival_bps)),
+		       toFloat64(avg(slip_vwap_bps)), toFloat64(avg(price_improvement_delta))
 		  FROM `+"exchange_analytics.tca_results"+`
 		 WHERE period = 'fill' AND ts >= ? AND ts < ?
 		 GROUP BY instrument_id`, dayStart, dayEnd)

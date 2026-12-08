@@ -64,6 +64,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"exchange/internal/audit"
+	"exchange/internal/db"
 	"exchange/internal/ledger"
 	"exchange/pkg/decimal"
 	excerrors "exchange/pkg/errors"
@@ -501,41 +503,48 @@ func pgxTradeRefPricer(ctx context.Context, tx pgx.Tx, instrumentID int64, befor
 
 // insertPending validates + records the PENDING_APPROVAL review row.
 func (s *TradeBustService) insertPending(ctx context.Context, actor AdminActor, pre *tradeRow, in BustRequest) (*TradeBust, error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	// Log appends to the global audit chain — the append advisory lock must
+	// precede BeginTx (audit.AcquireAppendConn) so the serializable snapshot
+	// pins after competing appends commit, never a stale tail.
+	conn, release, err := audit.AcquireAppendConn(ctx, s.pool)
 	if err != nil {
-		return nil, excerrors.Wrap("INTERNAL_ERROR", "bust request tx", err)
+		return nil, excerrors.Wrap("INTERNAL_ERROR", "bust request lock", err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer release()
 
-	locked, err := s.loadTrade(ctx, tx, in.TradeID)
-	if err != nil {
-		return nil, err
-	}
-	ref, err := s.checkEligibility(ctx, tx, locked, &in, 0)
-	if err != nil {
-		return nil, err
-	}
+	var b *TradeBust
+	err = db.InSerializableTx(ctx, conn, func(tx pgx.Tx) error {
+		locked, err := s.loadTrade(ctx, tx, in.TradeID)
+		if err != nil {
+			return err
+		}
+		ref, err := s.checkEligibility(ctx, tx, locked, &in, 0)
+		if err != nil {
+			return err
+		}
 
-	b, err := s.insertBustRow(ctx, tx, locked, in, actor.UserID, 0, BustStatusPending, ref, nil)
+		b, err = s.insertBustRow(ctx, tx, locked, in, actor.UserID, 0, BustStatusPending, ref, nil)
+		if err != nil {
+			return err
+		}
+		if _, _, err := Log(ctx, tx, AuditEntry{
+			AdminUserID: actor.UserID,
+			Action:      "trade.bust.request",
+			TargetType:  "trade",
+			TargetID:    &in.TradeID,
+			AfterState: map[string]any{
+				"bust_id": b.ID, "action": in.Action, "status": b.Status,
+				"adjusted_price":  decPtrString(in.AdjustedPrice, in.Action == BustActionPriceAdjust),
+				"reference_price": ref.String(), "reason": in.Reason,
+			},
+			IPAddress: actor.ClientIP,
+		}); err != nil {
+			return excerrors.Wrap("INTERNAL_ERROR", "audit log", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	if _, _, err := Log(ctx, tx, AuditEntry{
-		AdminUserID: actor.UserID,
-		Action:      "trade.bust.request",
-		TargetType:  "trade",
-		TargetID:    &in.TradeID,
-		AfterState: map[string]any{
-			"bust_id": b.ID, "action": in.Action, "status": b.Status,
-			"adjusted_price":  decPtrString(in.AdjustedPrice, in.Action == BustActionPriceAdjust),
-			"reference_price": ref.String(), "reason": in.Reason,
-		},
-		IPAddress: actor.ClientIP,
-	}); err != nil {
-		return nil, excerrors.Wrap("INTERNAL_ERROR", "audit log", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, excerrors.Wrap("INTERNAL_ERROR", "bust request commit", err)
 	}
 	return b, nil
 }
@@ -739,121 +748,131 @@ func (s *TradeBustService) execute(ctx context.Context, pre *tradeRow, bustRow *
 	var outcome *BustOutcome
 	var events []ledger.BalanceEvent
 	var bustID int64
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return nil, excerrors.Wrap("INTERNAL_ERROR", "bust execute tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	t, err := s.loadTrade(ctx, tx, in.TradeID)
-	if err != nil {
-		return nil, err
-	}
-	var excludeBust int64
-	if bustRow != nil {
-		excludeBust = bustRow.ID // the row being decided must not trip the pending gate
-	}
-	ref, err := s.checkEligibility(ctx, tx, t, &in, excludeBust)
-	if err != nil {
-		return nil, err
-	}
-	// On the approve path the pending row itself is the review — re-verify
-	// it's still decidable under the row lock (double-decision race).
-	if bustRow != nil {
-		// Re-validate the pending row inside the lock (double decision race).
-		var st string
-		if err := tx.QueryRow(ctx,
-			`SELECT status FROM trade_busts WHERE id=$1 FOR UPDATE`, bustRow.ID).Scan(&st); err != nil {
-			return nil, excerrors.Wrap("INTERNAL_ERROR", "lock bust row", err)
-		}
-		if st != BustStatusPending {
-			return nil, excerrors.New("INVALID_REQUEST",
-				fmt.Sprintf("bust %d is %s — not decidable", bustRow.ID, st))
-		}
-	}
-
-	// 1. Journal — balanced reversal (BUST) or quote-delta (PRICE_ADJUST).
-	j, err := s.buildJournal(t, in, initiator)
-	if err != nil {
-		return nil, err
-	}
-	if bustRow != nil {
-		j.IdempotencyKey = fmt.Sprintf("trade-bust:%d", bustRow.ID)
-	} else {
-		j.IdempotencyKey = fmt.Sprintf("trade-bust:sync:%d:%d", t.id, s.now().UnixNano())
-	}
-	res, err := s.poster.PostJournal(ctx, tx, j)
-	if err != nil {
-		return nil, err
-	}
-	events = res.Events
-
-	// 2. Post-trade lifecycle flag (migration 051 column) — flagged, never
-	//    deleted (MiFID record-keeping, Task DoD).
-	newStatus := TradeStatusBusted
-	if in.Action == BustActionPriceAdjust {
-		newStatus = TradeStatusPriceAdjusted
-	}
-	if tag, err := tx.Exec(ctx,
-		`UPDATE trades SET status=$2 WHERE id=$1 AND status='COMPLETED'`,
-		t.id, newStatus); err != nil {
-		return nil, excerrors.Wrap("INTERNAL_ERROR", "flag trade", err)
-	} else if tag.RowsAffected() != 1 {
-		return nil, excerrors.New("INVALID_REQUEST",
-			fmt.Sprintf("trade %d no longer COMPLETED", t.id))
-	}
-
-	// 3. Settlement legs: void (BUST) or amend quote legs (PRICE_ADJUST) —
-	//    only PENDING + undispatched legs are touchable (§7.3.4 gate ran
-	//    above; the predicate repeats it for defence in depth).
-	settlement, err := s.applySettlement(ctx, tx, t, in)
-	if err != nil {
-		return nil, err
-	}
-
-	// 4. Positions: rebuild each counterparty's aggregate from
-	//    position_fills — BUST excludes the trade's fills, PRICE_ADJUST
-	//    rewrites their price first.
-	if err := s.rebuildPositions(ctx, tx, t, in); err != nil {
-		return nil, err
-	}
-
-	// 5. The §5.29 review record.
 	var b *TradeBust
-	if bustRow == nil {
-		now := s.now().UTC()
-		b, err = s.insertBustRow(ctx, tx, t, in, initiator, approver, BustStatusExecuted, ref, &now)
-	} else {
-		b, err = s.completeBustRow(ctx, tx, bustRow.ID, approver, ref)
+	var settlement string
+	var res ledger.PostResult
+
+	// Log appends to the global audit chain — the append advisory lock must
+	// precede BeginTx (audit.AcquireAppendConn) so the serializable snapshot
+	// pins after competing appends commit, never a stale tail.
+	conn, release, err := audit.AcquireAppendConn(ctx, s.pool)
+	if err != nil {
+		return nil, excerrors.Wrap("INTERNAL_ERROR", "bust execute lock", err)
 	}
+	defer release()
+
+	var t *tradeRow
+	err = db.InSerializableTx(ctx, conn, func(tx pgx.Tx) error {
+		var err error
+		t, err = s.loadTrade(ctx, tx, in.TradeID)
+		if err != nil {
+			return err
+		}
+		var excludeBust int64
+		if bustRow != nil {
+			excludeBust = bustRow.ID // the row being decided must not trip the pending gate
+		}
+		ref, err := s.checkEligibility(ctx, tx, t, &in, excludeBust)
+		if err != nil {
+			return err
+		}
+		// On the approve path the pending row itself is the review — re-verify
+		// it's still decidable under the row lock (double-decision race).
+		if bustRow != nil {
+			// Re-validate the pending row inside the lock (double decision race).
+			var st string
+			if err := tx.QueryRow(ctx,
+				`SELECT status FROM trade_busts WHERE id=$1 FOR UPDATE`, bustRow.ID).Scan(&st); err != nil {
+				return excerrors.Wrap("INTERNAL_ERROR", "lock bust row", err)
+			}
+			if st != BustStatusPending {
+				return excerrors.New("INVALID_REQUEST",
+					fmt.Sprintf("bust %d is %s — not decidable", bustRow.ID, st))
+			}
+		}
+
+		// 1. Journal — balanced reversal (BUST) or quote-delta (PRICE_ADJUST).
+		j, err := s.buildJournal(t, in, initiator)
+		if err != nil {
+			return err
+		}
+		if bustRow != nil {
+			j.IdempotencyKey = fmt.Sprintf("trade-bust:%d", bustRow.ID)
+		} else {
+			j.IdempotencyKey = fmt.Sprintf("trade-bust:sync:%d:%d", t.id, s.now().UnixNano())
+		}
+		res, err = s.poster.PostJournal(ctx, tx, j)
+		if err != nil {
+			return err
+		}
+		events = res.Events
+
+		// 2. Post-trade lifecycle flag (migration 051 column) — flagged, never
+		//    deleted (MiFID record-keeping, Task DoD).
+		newStatus := TradeStatusBusted
+		if in.Action == BustActionPriceAdjust {
+			newStatus = TradeStatusPriceAdjusted
+		}
+		if tag, err := tx.Exec(ctx,
+			`UPDATE trades SET status=$2 WHERE id=$1 AND status='COMPLETED'`,
+			t.id, newStatus); err != nil {
+			return excerrors.Wrap("INTERNAL_ERROR", "flag trade", err)
+		} else if tag.RowsAffected() != 1 {
+			return excerrors.New("INVALID_REQUEST",
+				fmt.Sprintf("trade %d no longer COMPLETED", t.id))
+		}
+
+		// 3. Settlement legs: void (BUST) or amend quote legs (PRICE_ADJUST) —
+		//    only PENDING + undispatched legs are touchable (§7.3.4 gate ran
+		//    above; the predicate repeats it for defence in depth).
+		settlement, err = s.applySettlement(ctx, tx, t, in)
+		if err != nil {
+			return err
+		}
+
+		// 4. Positions: rebuild each counterparty's aggregate from
+		//    position_fills — BUST excludes the trade's fills, PRICE_ADJUST
+		//    rewrites their price first.
+		if err := s.rebuildPositions(ctx, tx, t, in); err != nil {
+			return err
+		}
+
+		// 5. The §5.29 review record.
+		if bustRow == nil {
+			now := s.now().UTC()
+			b, err = s.insertBustRow(ctx, tx, t, in, initiator, approver, BustStatusExecuted, ref, &now)
+		} else {
+			b, err = s.completeBustRow(ctx, tx, bustRow.ID, approver, ref)
+		}
+		if err != nil {
+			return err
+		}
+		bustID = b.ID
+
+		// 6. Audit — both principals on the row (§8.2/§24 #138 evidence).
+		if _, _, err := Log(ctx, tx, AuditEntry{
+			AdminUserID: approver,
+			Action:      "trade.bust.execute",
+			TargetType:  "trade",
+			TargetID:    &t.id,
+			BeforeState: map[string]any{
+				"status": "COMPLETED", "price": t.price.String(), "quantity": t.qty.String(),
+			},
+			AfterState: map[string]any{
+				"bust_id": bustID, "action": in.Action, "status": newStatus,
+				"journal_id": res.JournalID, "reference_price": ref.String(),
+				"initiated_by": initiator, "approved_by": approver,
+				"adjusted_price": decPtrString(in.AdjustedPrice, in.Action == BustActionPriceAdjust),
+				"settlement":     settlement,
+			},
+			IPAddress: clientIP,
+		}); err != nil {
+			return excerrors.Wrap("INTERNAL_ERROR", "audit log", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	bustID = b.ID
-
-	// 6. Audit — both principals on the row (§8.2/§24 #138 evidence).
-	if _, _, err := Log(ctx, tx, AuditEntry{
-		AdminUserID: approver,
-		Action:      "trade.bust.execute",
-		TargetType:  "trade",
-		TargetID:    &t.id,
-		BeforeState: map[string]any{
-			"status": "COMPLETED", "price": t.price.String(), "quantity": t.qty.String(),
-		},
-		AfterState: map[string]any{
-			"bust_id": bustID, "action": in.Action, "status": newStatus,
-			"journal_id": res.JournalID, "reference_price": ref.String(),
-			"initiated_by": initiator, "approved_by": approver,
-			"adjusted_price": decPtrString(in.AdjustedPrice, in.Action == BustActionPriceAdjust),
-			"settlement":     settlement,
-		},
-		IPAddress: clientIP,
-	}); err != nil {
-		return nil, excerrors.Wrap("INTERNAL_ERROR", "audit log", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, excerrors.Wrap("INTERNAL_ERROR", "bust commit", err)
 	}
 
 	outcome = &BustOutcome{Bust: *b, JournalID: res.JournalID, Settlement: settlement}

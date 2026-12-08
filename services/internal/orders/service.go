@@ -1125,6 +1125,15 @@ func (s *Service) Submit(ctx context.Context, acct *Account, req *SubmitRequest)
 		b := flatbuffers.NewBuilder(256)
 		payload := ipc.EncodeOrderNewEvent(b, seq,
 			uint64(s.now().UnixNano()), orderNewMsg(o, acct, req))
+		// Submit-ack gate (spec §27): Send succeeding only proves bytes
+		// reached the ring FILE the gateway opened — not that an engine
+		// is draining it (namespace split, dead shard, unrouted
+		// instrument all fail silently otherwise). Registration precedes
+		// Send; ACTIVE requires the engine's OrderAck — emitted only
+		// after the ORDER_NEW row is WAL-committed past every admission
+		// gate. Rejects arrive as terminal OrderCancel echoes.
+		ps := s.pending.registerSubmit(uint64(o.ID))
+		defer s.pending.deregisterSubmit(uint64(o.ID))
 		if err := s.sub.Send(ctx, shard, payload); err != nil {
 			// Compensate the read model + the GSLO premium + the PB
 			// reservation — the engine never saw the order, so the
@@ -1136,8 +1145,41 @@ func (s *Service) Submit(ctx context.Context, acct *Account, req *SubmitRequest)
 			_ = s.store.MarkRejected(ctx, o.ID)
 			return nil, err
 		}
-		// PENDING → ACTIVE once the engine has it in-hand.
-		_ = s.store.MarkActive(ctx, o.ID)
+		select {
+		case <-ps.done:
+			if !ps.accepted.Load() {
+				// Engine rejected it — the cancel echo already applied
+				// CANCELLED to the read model; compensate the
+				// reservations so nothing pretends to rest.
+				if req.GSLO {
+					_ = s.gslo.RefundPremium(ctx, o, inst)
+				}
+				pbRelease()
+				_ = s.store.MarkRejected(ctx, o.ID)
+				return nil, codeErr("ORDER_REJECTED",
+					"order %d rejected by matching engine", o.ID)
+			}
+			// Engine proof in-hand — the consumer's ack op may also
+			// have flipped it; MarkActive is status-guarded/idempotent.
+			_ = s.store.MarkActive(ctx, o.ID)
+		case <-time.After(s.ackTimeout):
+			// No verdict inside the window: the engine state is
+			// unknown. Mark REJECTED so the client cannot mistake the
+			// order for resting — if it actually booked, the divergent
+			// ACTIVE-in-engine / REJECTED-in-PG state is the
+			// reconciler's fail-closed finding, not a silent lie.
+			if req.GSLO {
+				_ = s.gslo.RefundPremium(ctx, o, inst)
+			}
+			pbRelease()
+			_ = s.store.MarkRejected(ctx, o.ID)
+			return nil, codeErr("GATEWAY_TIMEOUT_MATCHING_ENGINE",
+				"no engine admission for order %d within %s",
+				o.ID, s.ackTimeout)
+		case <-ctx.Done():
+			return nil, codeErr("GATEWAY_TIMEOUT_MATCHING_ENGINE",
+				"request cancelled while awaiting engine admission")
+		}
 	}
 	return &Ack{OrderID: o.ID, ClientOrderID: o.ClientOrderID,
 		Status: "ACTIVE", OrderSeq: seq,
@@ -2106,9 +2148,19 @@ func (s *Service) BatchSubmit(ctx context.Context, acct *Account,
 
 	// All valid — persist + dispatch each; a mid-batch send failure
 	// compensates by rejecting every not-yet-confirmed row so the batch
-	// never lands partially on the book.
+	// never lands partially on the book. Submit-ack gate (spec §27):
+	// every leg registers BEFORE Send and must earn the engine's
+	// OrderAck — a leg that never reaches a book (dead shard, namespace
+	// split, unrouted instrument) aborts the batch rather than reading
+	// ACTIVE while resting nowhere.
 	var acked []BatchResult
 	persisted := make([]*Order, 0, len(reqs))
+	var waits []*pendingSubmit
+	defer func() {
+		for _, ps := range waits {
+			s.pending.deregisterSubmit(ps.orderID)
+		}
+	}()
 	for i, req := range reqs {
 		if results[i].OrderID != 0 {
 			acked = append(acked, results[i]) // dedup replay
@@ -2140,15 +2192,39 @@ func (s *Service) BatchSubmit(ctx context.Context, acct *Account,
 			b := flatbuffers.NewBuilder(256)
 			payload := ipc.EncodeOrderNewEvent(b, seq,
 				uint64(s.now().UnixNano()), orderNewMsg(o, acct, req))
+			waits = append(waits, s.pending.registerSubmit(uint64(o.ID)))
 			if err := s.sub.Send(ctx, shard, payload); err != nil {
 				return nil, s.batchAbort(ctx, persisted, err)
 			}
-			_ = s.store.MarkActive(ctx, o.ID)
 		}
 		acked = append(acked, BatchResult{
 			Index: i, Status: "ACCEPTED", OrderID: o.ID,
 			ClientOrderID: o.ClientOrderID,
 		})
+	}
+	// Submit-ack wait: every dispatched leg must earn its engine verdict
+	// inside the remaining window — one unbooked leg aborts the batch.
+	deadline := s.now().Add(s.ackTimeout)
+	for _, ps := range waits {
+		select {
+		case <-ps.done:
+			if !ps.accepted.Load() {
+				return nil, s.batchAbort(ctx, persisted,
+					codeErr("ORDER_REJECTED",
+						"order %d rejected by matching engine",
+						ps.orderID))
+			}
+			_ = s.store.MarkActive(ctx, int64(ps.orderID))
+		case <-time.After(time.Until(deadline)):
+			return nil, s.batchAbort(ctx, persisted,
+				codeErr("GATEWAY_TIMEOUT_MATCHING_ENGINE",
+					"no engine admission for order %d within %s",
+					ps.orderID, s.ackTimeout))
+		case <-ctx.Done():
+			return nil, s.batchAbort(ctx, persisted,
+				codeErr("GATEWAY_TIMEOUT_MATCHING_ENGINE",
+					"request cancelled while awaiting engine admission"))
+		}
 	}
 	// Preserve input order.
 	sort.Slice(acked, func(a, b int) bool { return acked[a].Index < acked[b].Index })

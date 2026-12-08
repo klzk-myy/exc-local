@@ -429,7 +429,9 @@ func TestTradesCheckerEmptyProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fs) != 1 || fs[0].Severity != SevInconclusive {
+	// pg_projection + ch_source (nil Ch), both inconclusive.
+	if len(fs) != 2 || fs[0].Severity != SevInconclusive ||
+		fs[1].Severity != SevInconclusive {
 		t.Fatalf("empty projection + journaled trades = inconclusive: %+v", fs)
 	}
 }
@@ -447,14 +449,22 @@ func TestTradesCheckerDiff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// trade 56 missing in PG + phantom 99.
-	if len(fs) != 2 {
-		t.Fatalf("want 2 mismatches: %+v", fs)
+	// trade 56 missing in PG + phantom 99 + ch_source (nil Ch).
+	if len(fs) != 3 {
+		t.Fatalf("want 2 mismatches + ch_source inconclusive: %+v", fs)
 	}
+	var mismatches int
 	for _, f := range fs {
+		if f.Severity == SevInconclusive {
+			continue
+		}
+		mismatches++
 		if f.Severity != SevMismatch || f.HaltScope != "GLOBAL" {
 			t.Fatalf("trade divergence must mismatch+GLOBAL: %+v", f)
 		}
+	}
+	if mismatches != 2 {
+		t.Fatalf("want 2 mismatches: %+v", fs)
 	}
 }
 

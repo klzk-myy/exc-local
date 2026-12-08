@@ -44,6 +44,10 @@ type IngestMetrics struct {
 	incomeRows atomic.Uint64 // income_ledger rows projected
 	incomeLag  atomic.Int64  // nanoseconds: now - newest projected posted_at
 
+	pgResolveHits   atomic.Uint64 // orderIndex misses resolved via PG fallback
+	pgResolveMisses atomic.Uint64 // PG confirmed the order id absent
+	pgResolveErrs   atomic.Uint64 // PG lookup failures (row stays unresolved)
+
 	lastInsertUnix atomic.Int64 // last successful insert wall time (unix nano)
 }
 
@@ -68,6 +72,9 @@ func (m *IngestMetrics) incOrders()            { m.ordersSubmitted.Add(1) }
 func (m *IngestMetrics) incFills(n int)        { m.fills.Add(uint64(n)) }
 func (m *IngestMetrics) incIncomeRows(n int)   { m.incomeRows.Add(uint64(n)) }
 func (m *IngestMetrics) incSpoolDropped(n int) { m.spoolDropped.Add(uint64(n)) }
+func (m *IngestMetrics) incPGResolveHits()     { m.pgResolveHits.Add(1) }
+func (m *IngestMetrics) incPGResolveMisses()   { m.pgResolveMisses.Add(1) }
+func (m *IngestMetrics) incPGResolveErrs()     { m.pgResolveErrs.Add(1) }
 
 func (m *IngestMetrics) observeInsertNanos(d time.Duration) {
 	m.insertNanos.Add(uint64(d))
@@ -108,6 +115,9 @@ type IngestSnapshot struct {
 	Fills           uint64 `json:"fills_total"`
 	IncomeRows      uint64 `json:"income_rows_total"`
 	IncomeLagNanos  int64  `json:"income_lag_nanos"`
+	PGResolveHits   uint64 `json:"pg_order_resolve_hits_total"`
+	PGResolveMisses uint64 `json:"pg_order_resolve_misses_total"`
+	PGResolveErrs   uint64 `json:"pg_order_resolve_errors_total"`
 }
 
 // Snapshot copies the counters.
@@ -133,6 +143,9 @@ func (m *IngestMetrics) Snapshot() IngestSnapshot {
 		Fills:           m.fills.Load(),
 		IncomeRows:      m.incomeRows.Load(),
 		IncomeLagNanos:  m.incomeLag.Load(),
+		PGResolveHits:   m.pgResolveHits.Load(),
+		PGResolveMisses: m.pgResolveMisses.Load(),
+		PGResolveErrs:   m.pgResolveErrs.Load(),
 	}
 }
 
@@ -192,6 +205,12 @@ func (m *IngestMetrics) defs() []ingestMetricDef {
 			func() float64 { return float64(m.incomeLag.Load()) / 1e9 }},
 		{"analytics_last_insert_unix_seconds", "Wall time of the last successful ClickHouse insert.", "gauge",
 			func() float64 { return float64(m.lastInsertUnix.Load()) / 1e9 }},
+		{"analytics_pg_order_resolves_total", "OrderIndex misses resolved via the PostgreSQL fallback.", "counter",
+			func() float64 { return float64(m.pgResolveHits.Load()) }},
+		{"analytics_pg_order_resolve_misses_total", "PostgreSQL-confirmed absent order ids (enrichment stays 0).", "counter",
+			func() float64 { return float64(m.pgResolveMisses.Load()) }},
+		{"analytics_pg_order_resolve_errors_total", "PostgreSQL order-lookup failures (row stays unresolved).", "counter",
+			func() float64 { return float64(m.pgResolveErrs.Load()) }},
 	}
 }
 

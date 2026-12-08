@@ -51,6 +51,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"exchange/internal/audit"
+	"exchange/internal/db"
 	excredis "exchange/internal/redis"
 	excerrors "exchange/pkg/errors"
 )
@@ -335,45 +337,50 @@ func (s *MarketScheduleService) CreateOverride(ctx context.Context, actor AdminA
 	}
 	d, _ := time.ParseInLocation("2006-01-02", strings.TrimSpace(in.Date), time.UTC)
 
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	// Log appends to the global audit chain — the append advisory lock must
+	// precede BeginTx (audit.AcquireAppendConn) so the serializable snapshot
+	// pins after competing appends commit, never a stale tail.
+	conn, release, err := audit.AcquireAppendConn(ctx, s.pool)
 	if err != nil {
-		return nil, fmt.Errorf("market schedule: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var o ScheduleOverride
-	var openArg, closeArg any
-	if !in.Closed {
-		openArg, closeArg = in.Open, in.Close
-	}
-	err = tx.QueryRow(ctx, `
-		INSERT INTO market_schedule_overrides
-		    (override_date, closed, open_utc, close_utc, reason, created_by)
-		VALUES ($1, $2, $3::time, $4::time, $5, $6)
-		RETURNING override_id, override_date, closed,
-		          COALESCE(to_char(open_utc,'HH24:MI'),''), COALESCE(to_char(close_utc,'HH24:MI'),''),
-		          reason, created_by, created_at, updated_at, updated_by`,
-		d, in.Closed, openArg, closeArg, strings.TrimSpace(in.Reason), actor.UserID).
-		Scan(&o.ID, &d, &o.Closed, &o.Open, &o.Close,
-			&o.Reason, &o.CreatedBy, &o.CreatedAt, &o.UpdatedAt, &o.UpdatedBy)
-	if err != nil {
-		return nil, fmt.Errorf("market schedule: insert: %w", mapPGConflict(err))
-	}
-	o.Date = d.Format("2006-01-02")
-	o.UpdatedBy = nil
-
-	if _, _, err := Log(ctx, tx, AuditEntry{
-		AdminUserID: actor.UserID,
-		Action:      "market_schedule.override.create",
-		TargetType:  "market_schedule_override",
-		TargetID:    &o.ID,
-		AfterState:  o,
-		IPAddress:   actor.ClientIP,
-	}); err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("market schedule: commit: %w", err)
+	defer release()
+
+	var o ScheduleOverride
+	err = db.InSerializableTx(ctx, conn, func(tx pgx.Tx) error {
+		var openArg, closeArg any
+		if !in.Closed {
+			openArg, closeArg = in.Open, in.Close
+		}
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO market_schedule_overrides
+			    (override_date, closed, open_utc, close_utc, reason, created_by)
+			VALUES ($1, $2, $3::time, $4::time, $5, $6)
+			RETURNING override_id, override_date, closed,
+			          COALESCE(to_char(open_utc,'HH24:MI'),''), COALESCE(to_char(close_utc,'HH24:MI'),''),
+			          reason, created_by, created_at, updated_at, updated_by`,
+			d, in.Closed, openArg, closeArg, strings.TrimSpace(in.Reason), actor.UserID).
+			Scan(&o.ID, &d, &o.Closed, &o.Open, &o.Close,
+				&o.Reason, &o.CreatedBy, &o.CreatedAt, &o.UpdatedAt, &o.UpdatedBy); err != nil {
+			return fmt.Errorf("market schedule: insert: %w", mapPGConflict(err))
+		}
+		o.Date = d.Format("2006-01-02")
+		o.UpdatedBy = nil
+
+		if _, _, err := Log(ctx, tx, AuditEntry{
+			AdminUserID: actor.UserID,
+			Action:      "market_schedule.override.create",
+			TargetType:  "market_schedule_override",
+			TargetID:    &o.ID,
+			AfterState:  o,
+			IPAddress:   actor.ClientIP,
+		}); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if _, err := s.Publish(ctx); err != nil {
 		return &o, excerrors.Wrap("SERVICE_DEGRADED",
@@ -408,67 +415,68 @@ func (s *MarketScheduleService) UpdateOverride(ctx context.Context, actor AdminA
 		}
 	}
 
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	conn, release, err := audit.AcquireAppendConn(ctx, s.pool)
 	if err != nil {
-		return nil, fmt.Errorf("market schedule: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var before ScheduleOverride
-	var bd time.Time
-	var bOpen, bClose string
-	var bub *int64
-	err = tx.QueryRow(ctx, `
-		SELECT override_id, override_date, closed,
-		       COALESCE(to_char(open_utc,'HH24:MI'),''), COALESCE(to_char(close_utc,'HH24:MI'),''),
-		       reason, created_by, created_at, updated_at, updated_by
-		  FROM market_schedule_overrides WHERE override_id = $1 FOR UPDATE`, id).
-		Scan(&before.ID, &bd, &before.Closed, &bOpen, &bClose,
-			&before.Reason, &before.CreatedBy, &before.CreatedAt, &before.UpdatedAt, &bub)
-	if err != nil {
-		if err == pgx.ErrNoRows {
-			return nil, excerrors.New("NOT_FOUND", "schedule override not found")
-		}
-		return nil, fmt.Errorf("market schedule: load %d: %w", id, err)
-	}
-	before.Date, before.Open, before.Close, before.UpdatedBy =
-		bd.Format("2006-01-02"), bOpen, bClose, bub
-
-	var openArg, closeArg any
-	if !in.Closed {
-		openArg, closeArg = in.Open, in.Close
-	}
-	var o ScheduleOverride
-	var nd time.Time
-	err = tx.QueryRow(ctx, `
-		UPDATE market_schedule_overrides
-		   SET closed = $2, open_utc = $3::time, close_utc = $4::time,
-		       reason = $5, updated_by = $6, updated_at = now()
-		 WHERE override_id = $1
-		RETURNING override_id, override_date, closed,
-		          COALESCE(to_char(open_utc,'HH24:MI'),''), COALESCE(to_char(close_utc,'HH24:MI'),''),
-		          reason, created_by, created_at, updated_at, updated_by`,
-		id, in.Closed, openArg, closeArg, strings.TrimSpace(in.Reason), actor.UserID).
-		Scan(&o.ID, &nd, &o.Closed, &o.Open, &o.Close,
-			&o.Reason, &o.CreatedBy, &o.CreatedAt, &o.UpdatedAt, &o.UpdatedBy)
-	if err != nil {
-		return nil, fmt.Errorf("market schedule: update: %w", mapPGConflict(err))
-	}
-	o.Date = nd.Format("2006-01-02")
-
-	if _, _, err := Log(ctx, tx, AuditEntry{
-		AdminUserID: actor.UserID,
-		Action:      "market_schedule.override.update",
-		TargetType:  "market_schedule_override",
-		TargetID:    &o.ID,
-		BeforeState: before,
-		AfterState:  o,
-		IPAddress:   actor.ClientIP,
-	}); err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("market schedule: commit: %w", err)
+	defer release()
+
+	var before, o ScheduleOverride
+	err = db.InSerializableTx(ctx, conn, func(tx pgx.Tx) error {
+		var bd time.Time
+		var bOpen, bClose string
+		var bub *int64
+		err := tx.QueryRow(ctx, `
+			SELECT override_id, override_date, closed,
+			       COALESCE(to_char(open_utc,'HH24:MI'),''), COALESCE(to_char(close_utc,'HH24:MI'),''),
+			       reason, created_by, created_at, updated_at, updated_by
+			  FROM market_schedule_overrides WHERE override_id = $1 FOR UPDATE`, id).
+			Scan(&before.ID, &bd, &before.Closed, &bOpen, &bClose,
+				&before.Reason, &before.CreatedBy, &before.CreatedAt, &before.UpdatedAt, &bub)
+		if err != nil {
+			if err == pgx.ErrNoRows {
+				return excerrors.New("NOT_FOUND", "schedule override not found")
+			}
+			return fmt.Errorf("market schedule: load %d: %w", id, err)
+		}
+		before.Date, before.Open, before.Close, before.UpdatedBy =
+			bd.Format("2006-01-02"), bOpen, bClose, bub
+
+		var openArg, closeArg any
+		if !in.Closed {
+			openArg, closeArg = in.Open, in.Close
+		}
+		var nd time.Time
+		if err := tx.QueryRow(ctx, `
+			UPDATE market_schedule_overrides
+			   SET closed = $2, open_utc = $3::time, close_utc = $4::time,
+			       reason = $5, updated_by = $6, updated_at = now()
+			 WHERE override_id = $1
+			RETURNING override_id, override_date, closed,
+			          COALESCE(to_char(open_utc,'HH24:MI'),''), COALESCE(to_char(close_utc,'HH24:MI'),''),
+			          reason, created_by, created_at, updated_at, updated_by`,
+			id, in.Closed, openArg, closeArg, strings.TrimSpace(in.Reason), actor.UserID).
+			Scan(&o.ID, &nd, &o.Closed, &o.Open, &o.Close,
+				&o.Reason, &o.CreatedBy, &o.CreatedAt, &o.UpdatedAt, &o.UpdatedBy); err != nil {
+			return fmt.Errorf("market schedule: update: %w", mapPGConflict(err))
+		}
+		o.Date = nd.Format("2006-01-02")
+
+		if _, _, err := Log(ctx, tx, AuditEntry{
+			AdminUserID: actor.UserID,
+			Action:      "market_schedule.override.update",
+			TargetType:  "market_schedule_override",
+			TargetID:    &o.ID,
+			BeforeState: before,
+			AfterState:  o,
+			IPAddress:   actor.ClientIP,
+		}); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if _, err := s.Publish(ctx); err != nil {
 		return &o, excerrors.Wrap("SERVICE_DEGRADED",
@@ -483,44 +491,47 @@ func (s *MarketScheduleService) DeleteOverride(ctx context.Context, actor AdminA
 	if err := s.requireRole(ctx, actor, true); err != nil {
 		return err
 	}
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	conn, release, err := audit.AcquireAppendConn(ctx, s.pool)
 	if err != nil {
-		return fmt.Errorf("market schedule: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var before ScheduleOverride
-	var bd time.Time
-	var bOpen, bClose string
-	var bub *int64
-	err = tx.QueryRow(ctx, `
-		DELETE FROM market_schedule_overrides WHERE override_id = $1
-		RETURNING override_id, override_date, closed,
-		          COALESCE(to_char(open_utc,'HH24:MI'),''), COALESCE(to_char(close_utc,'HH24:MI'),''),
-		          reason, created_by, created_at, updated_at, updated_by`, id).
-		Scan(&before.ID, &bd, &before.Closed, &bOpen, &bClose,
-			&before.Reason, &before.CreatedBy, &before.CreatedAt, &before.UpdatedAt, &bub)
-	if err != nil {
-		if err == pgx.ErrNoRows {
-			return excerrors.New("NOT_FOUND", "schedule override not found")
-		}
-		return fmt.Errorf("market schedule: delete: %w", err)
-	}
-	before.Date, before.Open, before.Close, before.UpdatedBy =
-		bd.Format("2006-01-02"), bOpen, bClose, bub
-
-	if _, _, err := Log(ctx, tx, AuditEntry{
-		AdminUserID: actor.UserID,
-		Action:      "market_schedule.override.delete",
-		TargetType:  "market_schedule_override",
-		TargetID:    &before.ID,
-		BeforeState: before,
-		IPAddress:   actor.ClientIP,
-	}); err != nil {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("market schedule: commit: %w", err)
+	defer release()
+
+	err = db.InSerializableTx(ctx, conn, func(tx pgx.Tx) error {
+		var before ScheduleOverride
+		var bd time.Time
+		var bOpen, bClose string
+		var bub *int64
+		err := tx.QueryRow(ctx, `
+			DELETE FROM market_schedule_overrides WHERE override_id = $1
+			RETURNING override_id, override_date, closed,
+			          COALESCE(to_char(open_utc,'HH24:MI'),''), COALESCE(to_char(close_utc,'HH24:MI'),''),
+			          reason, created_by, created_at, updated_at, updated_by`, id).
+			Scan(&before.ID, &bd, &before.Closed, &bOpen, &bClose,
+				&before.Reason, &before.CreatedBy, &before.CreatedAt, &before.UpdatedAt, &bub)
+		if err != nil {
+			if err == pgx.ErrNoRows {
+				return excerrors.New("NOT_FOUND", "schedule override not found")
+			}
+			return fmt.Errorf("market schedule: delete: %w", err)
+		}
+		before.Date, before.Open, before.Close, before.UpdatedBy =
+			bd.Format("2006-01-02"), bOpen, bClose, bub
+
+		if _, _, err := Log(ctx, tx, AuditEntry{
+			AdminUserID: actor.UserID,
+			Action:      "market_schedule.override.delete",
+			TargetType:  "market_schedule_override",
+			TargetID:    &before.ID,
+			BeforeState: before,
+			IPAddress:   actor.ClientIP,
+		}); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	if _, err := s.Publish(ctx); err != nil {
 		return excerrors.Wrap("SERVICE_DEGRADED",

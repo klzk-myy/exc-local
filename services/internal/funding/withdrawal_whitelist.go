@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"exchange/internal/db"
 )
 
 // Whitelist codes (spec §23 rows registered under Task 11.3.10).
@@ -128,35 +130,30 @@ func (s *WhitelistService) view(row *WhitelistSettingsRow,
 // while the deactivation latch (timelock_until) is in the future —
 // WHITELIST_CHANGE_LOCKED 429 carries the remaining window.
 func (s *WhitelistService) Enable(ctx context.Context, accountID, userID int64) (*WhitelistView, error) {
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "whitelist tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	row, err := s.store.WhitelistSettingsForUpdate(ctx, tx, accountID)
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		row, ierr := s.store.WhitelistSettingsForUpdate(ctx, tx, accountID)
+		if ierr != nil {
+			return ierr
+		}
+		now := s.clock().UTC()
+		if row != nil && row.TimelockUntil != nil && row.TimelockUntil.After(now) &&
+			row.Mode != WhitelistModeOnly {
+			return errf(CodeWhitelistChangeLocked,
+				"whitelist-only re-enable is rate-limited until %s (24h deactivation latch)",
+				row.TimelockUntil.Format(time.RFC3339))
+		}
+		up := WhitelistSettingsRow{
+			AccountID: accountID,
+			Mode:      WhitelistModeOnly,
+			UpdatedBy: &userID,
+		}
+		// Enabling clears the egress latch — the account opted back into
+		// the strictest mode; the 24h deactivation lock only applies to
+		// ALLOW_ALL.
+		return s.store.UpsertWhitelistSettings(ctx, tx, up)
+	})
 	if err != nil {
 		return nil, err
-	}
-	now := s.clock().UTC()
-	if row != nil && row.TimelockUntil != nil && row.TimelockUntil.After(now) &&
-		row.Mode != WhitelistModeOnly {
-		return nil, errf(CodeWhitelistChangeLocked,
-			"whitelist-only re-enable is rate-limited until %s (24h deactivation latch)",
-			row.TimelockUntil.Format(time.RFC3339))
-	}
-	up := WhitelistSettingsRow{
-		AccountID: accountID,
-		Mode:      WhitelistModeOnly,
-		UpdatedBy: &userID,
-	}
-	// Enabling clears the egress latch — the account opted back into the
-	// strictest mode; the 24h deactivation lock only applies to ALLOW_ALL.
-	if err := s.store.UpsertWhitelistSettings(ctx, tx, up); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "whitelist enable commit", err)
 	}
 	return s.Get(ctx, accountID)
 }
@@ -166,38 +163,35 @@ func (s *WhitelistService) Enable(ctx context.Context, accountID, userID int64) 
 // disabling an already-ALLOW_ALL account refreshes nothing unless it
 // actually transitions (a second disable replays the current view).
 func (s *WhitelistService) Disable(ctx context.Context, accountID, userID int64) (*WhitelistView, error) {
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "whitelist tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	row, err := s.store.WhitelistSettingsForUpdate(ctx, tx, accountID)
+	var lockUntil *time.Time
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		lockUntil = nil
+		row, ierr := s.store.WhitelistSettingsForUpdate(ctx, tx, accountID)
+		if ierr != nil {
+			return ierr
+		}
+		now := s.clock().UTC()
+		if row == nil || row.Mode == WhitelistModeAllowAll {
+			return nil // nothing to disable — replay the effective view
+		}
+		lu := now.Add(WhitelistLockDuration)
+		lockUntil = &lu
+		up := WhitelistSettingsRow{
+			AccountID:           accountID,
+			Mode:                WhitelistModeAllowAll,
+			TimelockUntil:       lockUntil, // re-enable latch
+			WithdrawalLockUntil: lockUntil, // account-scoped egress lock
+			UpdatedBy:           &userID,
+		}
+		return s.store.UpsertWhitelistSettings(ctx, tx, up)
+	})
 	if err != nil {
 		return nil, err
 	}
-	now := s.clock().UTC()
-	if row == nil || row.Mode == WhitelistModeAllowAll {
-		// Nothing to disable — replay the effective view.
-		_ = tx.Rollback(ctx)
-		return s.Get(ctx, accountID)
+	if lockUntil != nil {
+		s.log("funding: account %d disabled whitelist-only mode — egress locked until %s",
+			accountID, lockUntil.Format(time.RFC3339))
 	}
-	lockUntil := now.Add(WhitelistLockDuration)
-	up := WhitelistSettingsRow{
-		AccountID:           accountID,
-		Mode:                WhitelistModeAllowAll,
-		TimelockUntil:       &lockUntil, // re-enable latch
-		WithdrawalLockUntil: &lockUntil, // account-scoped egress lock
-		UpdatedBy:           &userID,
-	}
-	if err := s.store.UpsertWhitelistSettings(ctx, tx, up); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "whitelist disable commit", err)
-	}
-	s.log("funding: account %d disabled whitelist-only mode — egress locked until %s",
-		accountID, lockUntil.Format(time.RFC3339))
 	return s.Get(ctx, accountID)
 }
 

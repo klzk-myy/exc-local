@@ -22,6 +22,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
+	"exchange/internal/db"
 	"exchange/internal/ledger"
 )
 
@@ -254,61 +257,63 @@ func (s *RailService) ApplyReturn(ctx context.Context, endToEndID, rawCode, reas
 		return &ReturnOutcome{Payment: pay, Mapping: mapping, Quarantined: mapping.Quarantine}, nil
 	}
 
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "rail return tx", err)
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-
-	locked, err := s.store.RailPaymentForUpdate(ctx, tx, pay.ID)
-	if err != nil {
-		return nil, err
-	}
-	rc := strings.ToUpper(strings.TrimSpace(rawCode))
-	newStatus := RailPaymentReturned
-	if locked.Status == RailPaymentPrepared {
-		newStatus = RailPaymentRejected
-	}
-	if err := s.store.SetRailPaymentStatus(ctx, tx, locked.ID, newStatus,
-		&rc, &reason, nil, nil); err != nil {
-		return nil, err
-	}
-
-	// Linked funding row: definitive rejections release the withdrawal
-	// hold and mark FAILED; quarantine-class codes park at
-	// PENDING_REVIEW for manual triage.
-	var fundingStatus string
-	if locked.FundingTransactionID != nil {
-		ftx, ferr := s.store.FundingTxForUpdate(ctx, tx, *locked.FundingTransactionID)
-		if ferr != nil {
-			return nil, ferr
+	var (
+		locked        *RailPaymentRow
+		fundingStatus string
+		rc            string
+	)
+	err = db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		var ierr error
+		locked, ierr = s.store.RailPaymentForUpdate(ctx, tx, pay.ID)
+		if ierr != nil {
+			return ierr
 		}
-		if mapping.Quarantine {
-			if ftx.Status != FundingPendingReview {
-				if uerr := s.store.SetFundingTxStatus(ctx, tx, ftx.ID,
-					FundingPendingReview, nil); uerr != nil {
-					return nil, uerr
+		rc = strings.ToUpper(strings.TrimSpace(rawCode))
+		newStatus := RailPaymentReturned
+		if locked.Status == RailPaymentPrepared {
+			newStatus = RailPaymentRejected
+		}
+		if ierr := s.store.SetRailPaymentStatus(ctx, tx, locked.ID, newStatus,
+			&rc, &reason, nil, nil); ierr != nil {
+			return ierr
+		}
+
+		// Linked funding row: definitive rejections release the withdrawal
+		// hold and mark FAILED; quarantine-class codes park at
+		// PENDING_REVIEW for manual triage.
+		fundingStatus = ""
+		if locked.FundingTransactionID != nil {
+			ftx, ferr := s.store.FundingTxForUpdate(ctx, tx, *locked.FundingTransactionID)
+			if ferr != nil {
+				return ferr
+			}
+			if mapping.Quarantine {
+				if ftx.Status != FundingPendingReview {
+					if uerr := s.store.SetFundingTxStatus(ctx, tx, ftx.ID,
+						FundingPendingReview, nil); uerr != nil {
+						return uerr
+					}
 				}
+				fundingStatus = FundingPendingReview
+			} else if ftx.Status == FundingConfirmed || ftx.Status == FundingPending ||
+				ftx.Status == FundingPendingReview {
+				if uerr := s.store.SetFundingTxStatus(ctx, tx, ftx.ID,
+					FundingFailed, nil); uerr != nil {
+					return uerr
+				}
+				fundingStatus = FundingFailed
+			} else {
+				fundingStatus = ftx.Status // terminal already — leave as-is
 			}
-			fundingStatus = FundingPendingReview
-		} else if ftx.Status == FundingConfirmed || ftx.Status == FundingPending ||
-			ftx.Status == FundingPendingReview {
-			if uerr := s.store.SetFundingTxStatus(ctx, tx, ftx.ID,
-				FundingFailed, nil); uerr != nil {
-				return nil, uerr
-			}
-			fundingStatus = FundingFailed
-		} else {
-			fundingStatus = ftx.Status // terminal already — leave as-is
 		}
+		locked.Status = newStatus
+		locked.ReturnCode = &rc
+		locked.ReturnReason = &reason
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "rail return commit", err)
-	}
-
-	locked.Status = newStatus
-	locked.ReturnCode = &rc
-	locked.ReturnReason = &reason
 	out := &ReturnOutcome{
 		Payment: locked, Mapping: mapping,
 		FundingStatus: fundingStatus, Quarantined: mapping.Quarantine,
@@ -380,10 +385,14 @@ func (s *RailService) ApplyReturn(ctx context.Context, endToEndID, rawCode, reas
 
 // fundingTxByID reads a funding row without a lock (post-commit state).
 func (s *RailService) fundingTxByID(ctx context.Context, id int64) (*FundingTxRow, error) {
-	tx, err := s.store.BeginTx(ctx)
+	var row *FundingTxRow
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		var ierr error
+		row, ierr = s.store.FundingTxForUpdate(ctx, tx, id)
+		return ierr
+	})
 	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "funding tx read", err)
+		return nil, err
 	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	return s.store.FundingTxForUpdate(ctx, tx, id)
+	return row, nil
 }

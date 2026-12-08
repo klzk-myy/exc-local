@@ -35,6 +35,7 @@ import (
 	ipcaeron "exchange/internal/ipc/aeron"
 	"exchange/internal/oracle"
 	"exchange/internal/oracle/feeds"
+	"exchange/internal/oracle/rates"
 	"exchange/internal/redis"
 	"exchange/internal/utils"
 	"exchange/pkg/decimal"
@@ -89,7 +90,10 @@ func run() error {
 		go driveSimFeeds(ctx, fd, symbols, log)
 	}
 
-	pub := &oracle.RedisPublisher{C: rdb.Client}
+	pub := &oracle.RedisPublisher{
+		C:     rdb.Client,
+		Rates: rates.NewStore(rdb.Client),
+	}
 
 	// Optional Aeron side-band (§26 multicast 224.0.1.1:40456) — the C++
 	// core's authoritative oracle source is the Redis keyspace its

@@ -103,11 +103,14 @@ func (s *S3FileStore) Put(ctx context.Context, key string, body []byte, contentT
 }
 
 // Get reads a stored object; a miss is wrapped in objectstore.NotFoundError.
+// Callers persist the extension-less stem (file_ref), so the same Prefix
+// namespacing as Put must be applied here — without it every prefixed
+// object is a permanent 404.
 func (s *S3FileStore) Get(ctx context.Context, ref string) ([]byte, error) {
 	if s.Client == nil {
 		return nil, excerrors.New("INTERNAL_ERROR", "filestore: nil objectstore client")
 	}
-	body, _, err := s.Client.Get(ctx, ref)
+	body, _, err := s.Client.Get(ctx, s.fullKey(ref))
 	if err != nil {
 		return nil, fmt.Errorf("filestore: get %q: %w", ref, err)
 	}

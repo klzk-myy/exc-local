@@ -39,6 +39,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"exchange/internal/db"
 	"exchange/internal/ledger"
 	"exchange/pkg/decimal"
 )
@@ -255,31 +256,26 @@ func (s *DepositService) CreateIntent(ctx context.Context,
 	}
 	ph := payloadHash("deposit-intent", ccy, amount.String(), ref, method)
 
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "deposit intent tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	d, err := s.store.InsertDepositPending(ctx, tx, DepositRow{
-		AccountID:      req.AccountID,
-		Currency:       ccy,
-		Amount:         amount,
-		Status:         FundingPending,
-		BankMethod:     strPtrOrNil(method),
-		Reference:      strPtrOrNil(ref),
-		IdempotencyKey: &key,
-		PayloadSHA256:  &ph,
+	var d *DepositRow
+	err = db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		var ierr error
+		d, ierr = s.store.InsertDepositPending(ctx, tx, DepositRow{
+			AccountID:      req.AccountID,
+			Currency:       ccy,
+			Amount:         amount,
+			Status:         FundingPending,
+			BankMethod:     strPtrOrNil(method),
+			Reference:      strPtrOrNil(ref),
+			IdempotencyKey: &key,
+			PayloadSHA256:  &ph,
+		})
+		return ierr
 	})
 	if err != nil {
 		if stderrors.Is(err, ErrIdemConflict) {
-			_ = tx.Rollback(ctx)
 			return s.replayDeposit(ctx, req.AccountID, key, ph)
 		}
 		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "deposit intent commit", err)
 	}
 	return &DepositResult{
 		DepositID: d.ID, Status: FundingPending, Currency: ccy,
@@ -294,12 +290,12 @@ func (s *DepositService) replayDeposit(ctx context.Context, accountID int64,
 	if err != nil {
 		return nil, err
 	}
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "replay tx", err)
-	}
-	storedPH, err := s.store.FundingTxPayloadSHA(ctx, tx, stored.ID)
-	_ = tx.Rollback(ctx)
+	var storedPH *string
+	err = db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		var ierr error
+		storedPH, ierr = s.store.FundingTxPayloadSHA(ctx, tx, stored.ID)
+		return ierr
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -398,98 +394,101 @@ func (s *DepositService) IngestDetected(ctx context.Context,
 		}
 	}
 
-	tx, err := s.store.BeginTx(ctx)
+	var (
+		depositID int64
+		replayed  bool
+		confs     []DepositConfirmationRow
+		row       *FundingTxRow
+		newStatus string
+		flags     []string
+		deadline  *time.Time
+	)
+	err = db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		switch {
+		case adopted != nil:
+			depositID = adopted.ID
+			// Re-stamp the intent's declared reference with the bank's
+			// transaction id so every later notification dedups on `ref`.
+			if serr := s.store.StampDepositBankRef(ctx, tx, adopted.ID, ref, string(tier)); serr != nil {
+				return serr
+			}
+		case prior != nil:
+			depositID = prior.ID
+		default:
+			d, derr := s.store.InsertDepositPending(ctx, tx, DepositRow{
+				AccountID:        req.AccountID,
+				Currency:         ccy,
+				Amount:           amount,
+				Status:           FundingPending,
+				BankMethod:       strPtrOrNil(method),
+				Reference:        &ref,
+				ReferenceAccount: strPtrOrNil(strings.TrimSpace(req.OriginatorAccount)),
+				IdempotencyKey:   &key,
+				PayloadSHA256:    &ph,
+				USDAmount:        usdAmt,
+				ReviewTier:       &tier,
+			})
+			if derr != nil {
+				return derr // ErrIdemConflict propagates — replay resolves below
+			}
+			depositID = d.ID
+		}
+		conf := DepositConfirmationRow{
+			FundingTransactionID: depositID,
+			Source:               source,
+			SenderName:           strPtrOrNil(strings.TrimSpace(req.OriginatorName)),
+			SenderAccount:        strPtrOrNil(strings.TrimSpace(req.OriginatorAccount)),
+			PayloadSHA256:        &ph,
+			ReceivedBy:           int64PtrOrNil(req.ReceivedBy),
+		}
+		replayed = prior != nil
+		if _, cerr := s.store.InsertDepositConfirmation(ctx, tx, conf); cerr != nil {
+			if stderrors.Is(cerr, ErrIdemConflict) {
+				// Same source reported twice — resolve replay/mismatch
+				// inside this tx for atomicity.
+				if rerr := s.resolveSourceConflict(ctx, tx, depositID, source, ph); rerr != nil {
+					return rerr
+				}
+				replayed = true
+			} else {
+				return cerr
+			}
+		}
+		var cerr error
+		if confs, cerr = s.store.DepositConfirmations(ctx, tx, depositID); cerr != nil {
+			return cerr
+		}
+
+		// A distinct-source notification on an existing PENDING deposit
+		// completes dual-source here — the ingest poller/webhook carries
+		// the same weight as the explicit confirm endpoint.
+		switch {
+		case prior != nil:
+			row = prior
+		case adopted != nil:
+			row = adopted
+		default:
+			row = &FundingTxRow{ID: depositID, AccountID: req.AccountID,
+				Currency: ccy, Amount: amount, Status: FundingPending,
+				USDAmount: usdAmt, ReviewTier: &tier}
+		}
+		newStatus = row.Status
+		flags = nil
+		deadline = nil
+		if row.Status == FundingPending && len(distinctSources(confs)) >= 2 {
+			ns, fl, dl, terr := s.applyDualSource(ctx, tx, row, confs)
+			if terr != nil {
+				return terr
+			}
+			newStatus, flags, deadline = ns, fl, dl
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "deposit ingest tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	var depositID int64
-	switch {
-	case adopted != nil:
-		depositID = adopted.ID
-		// Re-stamp the intent's declared reference with the bank's
-		// transaction id so every later notification dedups on `ref`.
-		if serr := s.store.StampDepositBankRef(ctx, tx, adopted.ID, ref, string(tier)); serr != nil {
-			return nil, serr
+		if stderrors.Is(err, ErrIdemConflict) {
+			return s.replayDeposit(ctx, req.AccountID, key, ph)
 		}
-	case prior != nil:
-		depositID = prior.ID
-	default:
-		d, derr := s.store.InsertDepositPending(ctx, tx, DepositRow{
-			AccountID:        req.AccountID,
-			Currency:         ccy,
-			Amount:           amount,
-			Status:           FundingPending,
-			BankMethod:       strPtrOrNil(method),
-			Reference:        &ref,
-			ReferenceAccount: strPtrOrNil(strings.TrimSpace(req.OriginatorAccount)),
-			IdempotencyKey:   &key,
-			PayloadSHA256:    &ph,
-			USDAmount:        usdAmt,
-			ReviewTier:       &tier,
-		})
-		if derr != nil {
-			if stderrors.Is(derr, ErrIdemConflict) {
-				_ = tx.Rollback(ctx)
-				return s.replayDeposit(ctx, req.AccountID, key, ph)
-			}
-			return nil, derr
-		}
-		depositID = d.ID
-	}
-	conf := DepositConfirmationRow{
-		FundingTransactionID: depositID,
-		Source:               source,
-		SenderName:           strPtrOrNil(strings.TrimSpace(req.OriginatorName)),
-		SenderAccount:        strPtrOrNil(strings.TrimSpace(req.OriginatorAccount)),
-		PayloadSHA256:        &ph,
-		ReceivedBy:           int64PtrOrNil(req.ReceivedBy),
-	}
-	replayed := prior != nil
-	if _, cerr := s.store.InsertDepositConfirmation(ctx, tx, conf); cerr != nil {
-		if stderrors.Is(cerr, ErrIdemConflict) {
-			// Same source reported twice — resolve replay/mismatch below
-			// inside this tx for atomicity.
-			if rerr := s.resolveSourceConflict(ctx, tx, depositID, source, ph); rerr != nil {
-				return nil, rerr
-			}
-			replayed = true
-		} else {
-			return nil, cerr
-		}
-	}
-	confs, cerr := s.store.DepositConfirmations(ctx, tx, depositID)
-	if cerr != nil {
-		return nil, cerr
-	}
-
-	// A distinct-source notification on an existing PENDING deposit
-	// completes dual-source here — the ingest poller/webhook carries
-	// the same weight as the explicit confirm endpoint.
-	var row *FundingTxRow
-	switch {
-	case prior != nil:
-		row = prior
-	case adopted != nil:
-		row = adopted
-	default:
-		row = &FundingTxRow{ID: depositID, AccountID: req.AccountID,
-			Currency: ccy, Amount: amount, Status: FundingPending,
-			USDAmount: usdAmt, ReviewTier: &tier}
-	}
-	newStatus := row.Status
-	var flags []string
-	var deadline *time.Time
-	if row.Status == FundingPending && len(distinctSources(confs)) >= 2 {
-		ns, fl, dl, terr := s.applyDualSource(ctx, tx, row, confs)
-		if terr != nil {
-			return nil, terr
-		}
-		newStatus, flags, deadline = ns, fl, dl
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "deposit ingest commit", err)
+		return nil, err
 	}
 
 	// Post-detection hold (idempotent — replayed posts dedupe on
@@ -652,75 +651,84 @@ func (s *DepositService) Confirm(ctx context.Context,
 			strings.TrimSpace(req.SenderName), strings.TrimSpace(req.SenderAccount))
 	}
 
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "deposit confirm tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	row, err := s.store.FundingTxForUpdate(ctx, tx, req.DepositID)
-	if err != nil {
-		return nil, err
-	}
-	if row.Type != "DEPOSIT" {
-		return nil, errCode("INVALID_REQUEST", "funding transaction is not a deposit")
-	}
-	if row.Status != FundingPending {
-		return nil, errf("INVALID_LIFECYCLE_TRANSITION",
-			"deposit %d is %s — no further confirmations accepted", row.ID, row.Status)
-	}
-	conf := DepositConfirmationRow{
-		FundingTransactionID: row.ID,
-		Source:               source,
-		SenderName:           strPtrOrNil(strings.TrimSpace(req.SenderName)),
-		SenderAccount:        strPtrOrNil(strings.TrimSpace(req.SenderAccount)),
-		PayloadSHA256:        &ph,
-		ReceivedBy:           int64PtrOrNil(req.ReceivedBy),
-	}
-	if _, cerr := s.store.InsertDepositConfirmation(ctx, tx, conf); cerr != nil {
-		if stderrors.Is(cerr, ErrIdemConflict) {
-			if rerr := s.resolveSourceConflict(ctx, tx, row.ID, source, ph); rerr != nil {
-				return nil, rerr
+	var (
+		row       *FundingTxRow
+		rows      []DepositConfirmationRow
+		newStatus string
+		flags     []string
+		deadline  *time.Time
+		res       *DepositResult
+	)
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		res = nil
+		newStatus = ""
+		flags = nil
+		deadline = nil
+		var ierr error
+		row, ierr = s.store.FundingTxForUpdate(ctx, tx, req.DepositID)
+		if ierr != nil {
+			return ierr
+		}
+		if row.Type != "DEPOSIT" {
+			return errCode("INVALID_REQUEST", "funding transaction is not a deposit")
+		}
+		if row.Status != FundingPending {
+			return errf("INVALID_LIFECYCLE_TRANSITION",
+				"deposit %d is %s — no further confirmations accepted", row.ID, row.Status)
+		}
+		conf := DepositConfirmationRow{
+			FundingTransactionID: row.ID,
+			Source:               source,
+			SenderName:           strPtrOrNil(strings.TrimSpace(req.SenderName)),
+			SenderAccount:        strPtrOrNil(strings.TrimSpace(req.SenderAccount)),
+			PayloadSHA256:        &ph,
+			ReceivedBy:           int64PtrOrNil(req.ReceivedBy),
+		}
+		if _, cerr := s.store.InsertDepositConfirmation(ctx, tx, conf); cerr != nil {
+			if stderrors.Is(cerr, ErrIdemConflict) {
+				if rerr := s.resolveSourceConflict(ctx, tx, row.ID, source, ph); rerr != nil {
+					return rerr
+				}
+				rrows, rerr := s.store.DepositConfirmations(ctx, tx, row.ID)
+				if rerr != nil {
+					return rerr
+				}
+				res = &DepositResult{
+					DepositID: row.ID, Status: row.Status, Currency: row.Currency,
+					Amount: row.Amount.String(), USDAmount: decPtr(row.USDAmount),
+					ReviewTier: row.ReviewTier, ReviewDeadline: row.ReviewDeadline,
+					Confirmations: len(rrows), Replayed: true,
+				}
+				return nil
 			}
-			rows, rerr := s.store.DepositConfirmations(ctx, tx, row.ID)
-			if rerr != nil {
-				return nil, rerr
-			}
-			if cerr := tx.Commit(ctx); cerr != nil {
-				return nil, wrapCode("INTERNAL_ERROR", "replay commit", cerr)
-			}
-			return &DepositResult{
-				DepositID: row.ID, Status: row.Status, Currency: row.Currency,
+			return cerr
+		}
+		if rows, ierr = s.store.DepositConfirmations(ctx, tx, row.ID); ierr != nil {
+			return ierr
+		}
+		if len(distinctSources(rows)) < 2 {
+			res = &DepositResult{
+				DepositID: row.ID, Status: FundingPending, Currency: row.Currency,
 				Amount: row.Amount.String(), USDAmount: decPtr(row.USDAmount),
 				ReviewTier: row.ReviewTier, ReviewDeadline: row.ReviewDeadline,
-				Confirmations: len(rows), Replayed: true,
-			}, nil
+				Confirmations: len(rows),
+			}
+			return nil
 		}
-		return nil, cerr
-	}
-	rows, err := s.store.DepositConfirmations(ctx, tx, row.ID)
+
+		// Dual-source complete — resolve the anti-fraud tier.
+		ns, fl, dl, terr := s.applyDualSource(ctx, tx, row, rows)
+		if terr != nil {
+			return terr
+		}
+		newStatus, flags, deadline = ns, fl, dl
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if len(distinctSources(rows)) < 2 {
-		if err := tx.Commit(ctx); err != nil {
-			return nil, wrapCode("INTERNAL_ERROR", "confirm commit", err)
-		}
-		return &DepositResult{
-			DepositID: row.ID, Status: FundingPending, Currency: row.Currency,
-			Amount: row.Amount.String(), USDAmount: decPtr(row.USDAmount),
-			ReviewTier: row.ReviewTier, ReviewDeadline: row.ReviewDeadline,
-			Confirmations: len(rows),
-		}, nil
-	}
-
-	// Dual-source complete — resolve the anti-fraud tier.
-	newStatus, flags, deadline, terr := s.applyDualSource(ctx, tx, row, rows)
-	if terr != nil {
-		return nil, terr
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "tier commit", err)
+	if res != nil {
+		return res, nil
 	}
 	if newStatus == FundingCompleted {
 		if cerr := s.credit(ctx, row); cerr != nil {
@@ -851,36 +859,35 @@ func (s *DepositService) AdminReview(ctx context.Context, adminID, approverID,
 		return nil, errCode("DUAL_CONTROL_VIOLATION",
 			"approver must differ from the reviewing admin")
 	}
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "deposit review tx", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	row, err := s.store.FundingTxForUpdate(ctx, tx, depositID)
+	var row *FundingTxRow
+	err := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		var ierr error
+		row, ierr = s.store.FundingTxForUpdate(ctx, tx, depositID)
+		if ierr != nil {
+			return ierr
+		}
+		if row.Type != "DEPOSIT" {
+			return errCode("INVALID_REQUEST", "funding transaction is not a deposit")
+		}
+		if row.Status != FundingPendingReview {
+			return errf("INVALID_LIFECYCLE_TRANSITION",
+				"deposit %d is %s — only PENDING_REVIEW is reviewable", row.ID, row.Status)
+		}
+		now := s.clock().UTC()
+		if approve {
+			if ierr := s.store.SetDepositCompleted(ctx, tx, row.ID, now); ierr != nil {
+				return ierr
+			}
+		} else {
+			if ierr := s.store.SetDepositReview(ctx, tx, row.ID, FundingFailed,
+				nil, &adminID, now); ierr != nil {
+				return ierr
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	if row.Type != "DEPOSIT" {
-		return nil, errCode("INVALID_REQUEST", "funding transaction is not a deposit")
-	}
-	if row.Status != FundingPendingReview {
-		return nil, errf("INVALID_LIFECYCLE_TRANSITION",
-			"deposit %d is %s — only PENDING_REVIEW is reviewable", row.ID, row.Status)
-	}
-	now := s.clock().UTC()
-	if approve {
-		if err := s.store.SetDepositCompleted(ctx, tx, row.ID, now); err != nil {
-			return nil, err
-		}
-	} else {
-		if err := s.store.SetDepositReview(ctx, tx, row.ID, FundingFailed,
-			nil, &adminID, now); err != nil {
-			return nil, err
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, wrapCode("INTERNAL_ERROR", "deposit review commit", err)
 	}
 	if approve {
 		if cerr := s.credit(ctx, row); cerr != nil {
@@ -934,9 +941,8 @@ func (s *DepositService) persistAlert(ctx context.Context, row *FundingTxRow,
 	flags []string, deadline *time.Time) {
 	detail := fmt.Sprintf(`{"flags":%q,"review_deadline":%q}`,
 		strings.Join(flags, ","), deadline.Format(time.RFC3339))
-	tx, err := s.store.BeginTx(ctx)
-	if err == nil {
-		if _, aerr := s.store.InsertFundingOpsAlert(ctx, tx, FundingOpsAlertRow{
+	if aerr := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		_, ierr := s.store.InsertFundingOpsAlert(ctx, tx, FundingOpsAlertRow{
 			Code:                 "DEPOSIT_PENDING_REVIEW",
 			Severity:             "P1",
 			FundingTransactionID: &row.ID,
@@ -946,12 +952,10 @@ func (s *DepositService) persistAlert(ctx context.Context, row *FundingTxRow,
 			Summary: fmt.Sprintf("deposit %d entered PENDING_REVIEW (tier %s, flags %v)",
 				row.ID, strVal(row.ReviewTier), flags),
 			Detail: []byte(detail),
-		}); aerr != nil {
-			s.log("funding: ops alert row for deposit %d failed: %v", row.ID, aerr)
-		}
-		if cerr := tx.Commit(ctx); cerr != nil {
-			s.log("funding: ops alert commit for deposit %d failed: %v", row.ID, cerr)
-		}
+		})
+		return ierr
+	}); aerr != nil {
+		s.log("funding: ops alert row for deposit %d failed: %v", row.ID, aerr)
 	}
 	if s.alerter != nil {
 		_ = s.alerter.Raise(ctx, OpsAlert{
@@ -982,41 +986,43 @@ func (s *DepositService) SweepReviewSLA(ctx context.Context, limit int) (int, er
 	}
 	n := 0
 	for _, id := range ids {
-		tx, terr := s.store.BeginTx(ctx)
+		var row *FundingTxRow
+		breached := false
+		terr := db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+			var rerr error
+			row, rerr = s.store.FundingTxForUpdate(ctx, tx, id)
+			if rerr != nil {
+				return rerr
+			}
+			now := s.clock().UTC()
+			if row == nil || row.Status != FundingPendingReview ||
+				row.ReviewDeadline == nil || !row.ReviewDeadline.Before(now) {
+				return nil // not breached — nothing committed
+			}
+			next := now.Add(ReviewWindow)
+			if berr := s.store.BumpReviewDeadline(ctx, tx, id, next); berr != nil {
+				return berr
+			}
+			if _, aerr := s.store.InsertFundingOpsAlert(ctx, tx, FundingOpsAlertRow{
+				Code:                 "REVIEW_SLA_BREACH",
+				Severity:             "P1",
+				FundingTransactionID: &id,
+				AccountID:            &row.AccountID,
+				Currency:             &row.Currency,
+				Amount:               &row.Amount,
+				Summary: fmt.Sprintf("%s %d review SLA breached — deadline rolled to %s",
+					row.Type, id, next.Format(time.RFC3339)),
+			}); aerr != nil {
+				return aerr
+			}
+			breached = true
+			return nil
+		})
 		if terr != nil {
-			return n, wrapCode("INTERNAL_ERROR", "review SLA tx", terr)
+			return n, terr
 		}
-		row, rerr := s.store.FundingTxForUpdate(ctx, tx, id)
-		if rerr != nil {
-			_ = tx.Rollback(ctx)
-			return n, rerr
-		}
-		now := s.clock().UTC()
-		if row == nil || row.Status != FundingPendingReview ||
-			row.ReviewDeadline == nil || !row.ReviewDeadline.Before(now) {
-			_ = tx.Rollback(ctx)
+		if !breached {
 			continue
-		}
-		next := now.Add(ReviewWindow)
-		if berr := s.store.BumpReviewDeadline(ctx, tx, id, next); berr != nil {
-			_ = tx.Rollback(ctx)
-			return n, berr
-		}
-		if _, aerr := s.store.InsertFundingOpsAlert(ctx, tx, FundingOpsAlertRow{
-			Code:                 "REVIEW_SLA_BREACH",
-			Severity:             "P1",
-			FundingTransactionID: &id,
-			AccountID:            &row.AccountID,
-			Currency:             &row.Currency,
-			Amount:               &row.Amount,
-			Summary: fmt.Sprintf("%s %d review SLA breached — deadline rolled to %s",
-				row.Type, id, next.Format(time.RFC3339)),
-		}); aerr != nil {
-			_ = tx.Rollback(ctx)
-			return n, aerr
-		}
-		if cerr := tx.Commit(ctx); cerr != nil {
-			return n, wrapCode("INTERNAL_ERROR", "review SLA commit", cerr)
 		}
 		if s.alerter != nil {
 			_ = s.alerter.Raise(ctx, OpsAlert{
@@ -1038,16 +1044,14 @@ func (s *DepositService) SweepReviewSLA(ctx context.Context, limit int) (int, er
 // failure path — the alert must not be inside the failed work).
 func (s *DepositService) raiseOps(ctx context.Context, depositID *int64,
 	accountID int64, ccy string, amount decimal.Decimal, sev, code, summary string) {
-	tx, err := s.store.BeginTx(ctx)
-	if err != nil {
-		return
-	}
-	_, _ = s.store.InsertFundingOpsAlert(ctx, tx, FundingOpsAlertRow{
-		Code: code, Severity: sev, FundingTransactionID: depositID,
-		AccountID: &accountID, Currency: &ccy, Amount: &amount,
-		Summary: summary,
+	_ = db.InSerializableTxOn(ctx, s.store, func(tx pgx.Tx) error {
+		_, err := s.store.InsertFundingOpsAlert(ctx, tx, FundingOpsAlertRow{
+			Code: code, Severity: sev, FundingTransactionID: depositID,
+			AccountID: &accountID, Currency: &ccy, Amount: &amount,
+			Summary: summary,
+		})
+		return err
 	})
-	_ = tx.Commit(ctx)
 	if s.alerter != nil {
 		_ = s.alerter.Raise(ctx, OpsAlert{Severity: sev, Code: code, Summary: summary})
 	}

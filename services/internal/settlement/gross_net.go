@@ -53,6 +53,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 
+	"exchange/internal/db"
 	excerrors "exchange/pkg/errors"
 )
 
@@ -714,20 +715,12 @@ func (s *PgxGrossNetStore) DueLegsEnriched(ctx context.Context, day time.Time) (
 	return out, rows.Err()
 }
 
-// InTx runs fn inside a SERIALIZABLE transaction, rolling back on error.
+// InTx runs fn inside a SERIALIZABLE transaction, rolling back on error
+// and retrying the whole transaction on retryable conflicts (spec §5.40).
 func (s *PgxGrossNetStore) InTx(ctx context.Context, fn func(ctx context.Context, tx GrossNetTx) error) error {
-	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return fmt.Errorf("gross-net tx begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(ctx, pgxGrossNetTx{tx: tx}); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("gross-net tx commit: %w", err)
-	}
-	return nil
+	return db.InSerializableTx(ctx, s.Pool, func(tx pgx.Tx) error {
+		return fn(ctx, pgxGrossNetTx{tx: tx})
+	})
 }
 
 type pgxGrossNetTx struct{ tx pgx.Tx }

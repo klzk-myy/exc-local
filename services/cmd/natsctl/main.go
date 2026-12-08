@@ -7,6 +7,10 @@
 //	natsctl smoke   — end-to-end proof: publish → durable fetch → ack
 //	natsctl dlq …   — dead-letter queue ops (Task 7.3.10): init | list |
 //	                  get <seq> | replay <seq> | discard <seq>
+//	natsctl purge … — purge every retained message from named streams;
+//	                  used by the dev-stack WAL-skew repair to drop stale
+//	                  Nats-Msg-Id dedup namespaces and replayed frames that
+//	                  would shadow a regressed engine sequence counter
 //
 // Config comes from the shared loader (config.yaml / EXC_* env vars), e.g.
 // EXC_NATS_URLS=nats://127.0.0.1:4222 natsctl init
@@ -69,9 +73,35 @@ func run(args []string) error {
 		return cmdSmoke(ctx, cli, args)
 	case "dlq":
 		return cmdDLQ(ctx, cli, args)
+	case "purge":
+		return cmdPurge(ctx, cli, args)
 	default:
-		return fmt.Errorf("unknown command %q: usage: natsctl <init|health|smoke|dlq>", cmd)
+		return fmt.Errorf("unknown command %q: usage: natsctl <init|health|smoke|dlq|purge>", cmd)
 	}
+}
+
+// cmdPurge discards every retained message from each named stream — the
+// dev-only counterpart of dev_stack.sh's WAL-vs-PG skew repair. After an
+// engine WAL wipe, retained frames and Nats-Msg-Id dedup entries from the
+// prior epoch shadow fills emitted under the regressed sequence counter;
+// purging the transport rebuilds the namespace from WAL+PG. The command
+// requires explicit stream names so a bare `natsctl purge` is a no-op.
+func cmdPurge(ctx context.Context, cli *excnats.Client, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: natsctl purge <stream> [stream…]")
+	}
+	js := cli.JetStream()
+	for _, name := range args {
+		s, err := js.Stream(ctx, name)
+		if err != nil {
+			return fmt.Errorf("purge %s: %w", name, err)
+		}
+		if err := s.Purge(ctx); err != nil {
+			return fmt.Errorf("purge %s: %w", name, err)
+		}
+		fmt.Printf("natsctl: stream %s purged\n", name)
+	}
+	return nil
 }
 
 // cmdDLQ is the admin CLI surface for the ops-dlq stream (Task 7.3.10):

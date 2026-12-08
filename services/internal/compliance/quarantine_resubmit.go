@@ -438,6 +438,11 @@ func (s *PgSubmissionRepairStore) ClaimRetryable(ctx context.Context,
 		  FROM regulatory_submissions
 		 WHERE ack_status IN ('PENDING','NACK','REPAIRING','FAILED')
 		   AND (next_attempt_at IS NULL OR next_attempt_at <= $1)
+		   -- ENDPOINT_UNCONFIGURED is a configuration fault, not a
+		   -- transient transport failure: it must not burn the 2h
+		   -- repair budget (and must not overwrite the dispatcher's
+		   -- parked-row marker, which is its once-only spam guard).
+		   AND (error_code IS NULL OR error_code <> 'ENDPOINT_UNCONFIGURED')
 		 ORDER BY id
 		 LIMIT $2
 		 FOR UPDATE SKIP LOCKED`, now, limit)
