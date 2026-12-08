@@ -324,8 +324,8 @@ func runBinLeg(ctx context.Context, b itest.Binding) (string, string) {
 		// Phase-13.5 harness: seeds fixtures, boots a real gateway with the
 		// documented dev JWT key, runs the black-box suite then the
 		// in-process white-box suite. Needs the dev PG/Redis/NATS trio.
-		out, err := env.RunBin(ctx, env.Root+"/tests/pentest",
-			"bash", "run.sh")
+		out, err := env.RunBin(ctx, env.Root,
+			"bash", "tests/pentest/run.sh")
 		if err != nil {
 			return "FAIL", "pentest harness: " + err.Error() + "\n" + trunc(out, 400)
 		}
@@ -340,6 +340,29 @@ func runBinLeg(ctx context.Context, b itest.Binding) (string, string) {
 			return "FAIL", "bluegreen gate suite: " + err.Error() + "\n" + trunc(out, 400)
 		}
 		return "PASS", trunc(out, 400)
+	case "error-scenarios":
+		// Phase-08 Task 8.3.5 suite — own go module, drives the live stack.
+		if _, err := exec.LookPath("go"); err != nil {
+			return "BLOCKED", "go toolchain absent"
+		}
+		out, err := env.RunBin(ctx, env.Root+"/tests/integration/error_scenarios",
+			"go", "test", "-count=1", "./...")
+		if err != nil {
+			return "FAIL", "error-scenarios suite: " + err.Error() + "\n" + trunc(out, 400)
+		}
+		return "PASS", trunc(out, 400)
+	case "shard-swap":
+		// Task 9.3.16 bare-metal drain/swap/verify + rollback drills.
+		for _, script := range []string{
+			"deploy/scripts/shard_swap_drill.sh",
+			"deploy/scripts/shard_swap_rollback_drill.sh",
+		} {
+			out, err := env.RunBin(ctx, env.Root, "bash", script)
+			if err != nil {
+				return "FAIL", script + ": " + err.Error() + "\n" + trunc(out, 400)
+			}
+		}
+		return "PASS", "drain/swap/verify + rollback drills clean"
 	default:
 		return "BLOCKED", "unhandled bin binding " + b.Binary
 	}

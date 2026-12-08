@@ -138,6 +138,16 @@ func TestBindingReferences(t *testing.T) {
 					if _, err := os.Stat(filepath.Join(env.Root, "tests", "pentest", "run.sh")); err != nil {
 						t.Errorf("criterion %d: pentest run.sh absent", id)
 					}
+				case "error-scenarios":
+					if _, err := os.Stat(filepath.Join(env.Root, "tests", "integration", "error_scenarios", "go.mod")); err != nil {
+						t.Errorf("criterion %d: error_scenarios module absent", id)
+					}
+				case "shard-swap":
+					for _, s := range []string{"shard_swap_drill.sh", "shard_swap_rollback_drill.sh"} {
+						if _, err := os.Stat(filepath.Join(env.Root, "deploy", "scripts", s)); err != nil {
+							t.Errorf("criterion %d: %s absent", id, s)
+						}
+					}
 				default:
 					t.Errorf("criterion %d: unhandled bin binding %q", id, b.Binary)
 				}

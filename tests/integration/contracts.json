@@ -1559,7 +1559,14 @@
         "Phase 22-Derivatives-Foundation §AC row 1"
       ],
       "stable_test_id": "T22-001",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestForwardRateDCCBoundaryGBPUSD|TestForwardRateUSDJPYBoth360|TestForwardRateParityIdentity|TestDayCountBoundary|TestPricerForwardEURUSD|TestForwardRateRejectsNonPositiveInputs|TestForwardRateRoundTripConsistency"
+        }
+      ]
     },
     {
       "criterion_id": 58,
@@ -1576,7 +1583,20 @@
         "Phase 22-Derivatives-Foundation §AC row 9"
       ],
       "stable_test_id": "T22-002",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestNdfCashSettlementBuySide|TestNdfCashSettlementSellSidePays|TestNdfSettlementAmountMath|TestNdfBookingNoPhysicalLegs|TestNdfBenchmarkUnavailable|TestNdfValidation"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestRollNdfFixing|TestNdfFixingAfterSettleRejected|TestPgxFixingOutcomeAtomic",
+          "needs": "pg"
+        }
+      ]
     },
     {
       "criterion_id": 59,
@@ -1593,7 +1613,14 @@
         "Phase 22-Derivatives-Foundation §AC row 5"
       ],
       "stable_test_id": "T22-003",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestSwapBookingLegs|TestCheckSwapDates|TestSwapPricingPoints|TestSwapValidationFailures|TestSwapPartialRollup"
+        }
+      ]
     },
     {
       "criterion_id": 60,
@@ -1610,7 +1637,14 @@
         "Phase 22-Derivatives-Foundation §AC row 11"
       ],
       "stable_test_id": "T22-004",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/options",
+          "run": "TestVanillaKnownValue|TestPutCallParity|TestVanillaATMBounds|TestVanillaMonotonicity|TestEuropeanLatticeVsGK|TestVanillaExpired|TestInvalidInputs"
+        }
+      ]
     },
     {
       "criterion_id": 61,
@@ -1627,7 +1661,14 @@
         "Phase 22-Derivatives-Foundation §AC row 17"
       ],
       "stable_test_id": "T22-005",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/options",
+          "run": "TestMonitorKnockUpOut|TestMonitorKnockDownIn|TestBarrierKOBoundedByVanilla|TestBarrierInOutParity|TestBarrierFarAway|TestBarrierAlreadyKnocked"
+        }
+      ]
     },
     {
       "criterion_id": 62,
@@ -1644,7 +1685,14 @@
         "Phase 22-Derivatives-Foundation §AC row 15"
       ],
       "stable_test_id": "T22-006",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/options",
+          "run": "TestGreeksSanity"
+        }
+      ]
     },
     {
       "criterion_id": 63,
@@ -1661,7 +1709,14 @@
         "Phase 22-Derivatives-Foundation §AC row 14"
       ],
       "stable_test_id": "T22-007",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/options",
+          "run": "TestBuildFullSurface|TestImpliedVolRoundTrip|TestImpliedVolFailures|TestFallbackHierarchy|TestResolveCurveSnapshot|TestSurfaceDeterminism|TestSurfaceInvalidInputs"
+        }
+      ]
     },
     {
       "criterion_id": 64,
@@ -1678,7 +1733,25 @@
         "Phase 22-Derivatives-Foundation §AC row 12"
       ],
       "stable_test_id": "T22-008",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestCheckExerciseWindow|TestExerciseCutoff"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestPgxManualExerciseCash|TestPgxManualExerciseAfterCutoffRejected|TestPgxManualExerciseAuctionGate",
+          "needs": "pg"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/options",
+          "run": "TestAmericanGeEuropean|TestAmericanStrictPremium|TestDecideExercise|TestVanillaRejectsAmerican"
+        }
+      ]
     },
     {
       "criterion_id": 65,
@@ -2268,7 +2341,15 @@
         "Phase 09-Deployment-Operations §AC row 20"
       ],
       "stable_test_id": "T09-017",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/cache",
+          "run": "TestWarm",
+          "needs": "redis"
+        }
+      ]
     },
     {
       "criterion_id": 89,
@@ -2285,7 +2366,20 @@
         "Phase 09-Deployment-Operations §AC row 18"
       ],
       "stable_test_id": "T09-001",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/flags",
+          "run": "Test"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/flags",
+          "run": "TestPg|TestRedis|TestIntegration",
+          "needs": "pg redis"
+        }
+      ]
     },
     {
       "criterion_id": 90,
@@ -2302,7 +2396,19 @@
         "Phase 09-Deployment-Operations §AC row 21"
       ],
       "stable_test_id": "T09-002",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/specdocs",
+          "run": "TestPostMortemTemplate"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/incident",
+          "run": "TestPostMortem|TestPostmortem|TestSLA"
+        }
+      ]
     },
     {
       "criterion_id": 91,
@@ -2522,7 +2628,14 @@
         "Phase 06-Market-Data-Distribution §AC row 16"
       ],
       "stable_test_id": "T06-007",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/specdocs",
+          "run": "TestWSSlaEvidence"
+        }
+      ]
     },
     {
       "criterion_id": 100,
@@ -2539,7 +2652,26 @@
         "Phase 12-User-Self-Service §AC row 25"
       ],
       "stable_test_id": "T12-003",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/notifications",
+          "run": "TestDispatchDelivers|TestDispatchRetriesThenDeadLetters|TestDispatchTransientErrorRetriesBounded|TestDispatchQuietHoursDefersNonCritical|TestDispatchCriticalBypassesQuietHours|TestDispatchSuppressesOptedOutChannel|TestDispatchUnroutableSuppresses|TestPreferencesDefaults|TestPreferencesMatrixOverride|TestPreferencesValidate"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/notifications",
+          "run": "TestPgDeliveryLifecycleAndDeadLetter|TestPgRecipientAndAntiPhish|TestPgPreferencesRoundTrip",
+          "needs": "pg"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/notifications",
+          "run": "TestRedisQueueRoundTrip",
+          "needs": "redis"
+        }
+      ]
     },
     {
       "criterion_id": 101,
@@ -2778,7 +2910,13 @@
         "Phase 13.5-Security-Compliance-Audit §AC row 26"
       ],
       "stable_test_id": "T135-001",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "bin",
+          "binary": "pentest"
+        }
+      ]
     },
     {
       "criterion_id": 110,
@@ -2848,7 +2986,24 @@
         "Phase 09-Deployment-Operations §AC row 25"
       ],
       "stable_test_id": "T09-003",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/tracing",
+          "run": "Test"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/middleware",
+          "run": "TestTracing"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/orders",
+          "run": "TestConsumer_StripsTraceBlockAndContinuesSpan|TestConsumer_UntracedFrameStillDecodes"
+        }
+      ]
     },
     {
       "criterion_id": 113,
@@ -2865,7 +3020,13 @@
         "Phase 09-Deployment-Operations §AC row 7"
       ],
       "stable_test_id": "T09-004",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "bin",
+          "binary": "bluegreen-gate"
+        }
+      ]
     },
     {
       "criterion_id": 114,
@@ -2882,7 +3043,14 @@
         "Phase 09-Deployment-Operations §AC row 13"
       ],
       "stable_test_id": "T09-005",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/specdocs",
+          "run": "TestRunbookAlertCoverage"
+        }
+      ]
     },
     {
       "criterion_id": 115,
@@ -2899,7 +3067,14 @@
         "Phase 09-Deployment-Operations §AC row 14"
       ],
       "stable_test_id": "T09-006",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/specdocs",
+          "run": "TestTabletopReport"
+        }
+      ]
     },
     {
       "criterion_id": 116,
@@ -2916,7 +3091,15 @@
         "Phase 08-Integration-Testing §AC row 6"
       ],
       "stable_test_id": "T09-007",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/middleware",
+          "run": "TestShedActivatesAbove500|TestShedHysteresis|TestShedTierOrder|TestShedFractionDeterministic|TestCapacityWatermarks|TestShedMissingDepth",
+          "needs": "redis"
+        }
+      ]
     },
     {
       "criterion_id": 117,
@@ -2933,7 +3116,15 @@
         "Phase 09-Deployment-Operations §AC row 20"
       ],
       "stable_test_id": "T09-008",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/cache",
+          "run": "TestWarm|TestAuto|TestRecovery|TestDeploy",
+          "needs": "redis"
+        }
+      ]
     },
     {
       "criterion_id": 118,
@@ -3185,7 +3376,14 @@
         "Phase 09-Deployment-Operations §AC row 28"
       ],
       "stable_test_id": "T09-009",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/timesync",
+          "run": "Test"
+        }
+      ]
     },
     {
       "criterion_id": 128,
@@ -3291,7 +3489,21 @@
         "Phase 22-Derivatives-Foundation §AC row 31"
       ],
       "stable_test_id": "T22-009",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestPgxContractStoreRoundTrip",
+          "needs": "pg"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/orders",
+          "run": "TestITBracketFillCascade|TestITOrderListActivation|TestSubmitOCO_",
+          "needs": "pg"
+        }
+      ]
     },
     {
       "criterion_id": 132,
@@ -3713,7 +3925,20 @@
         "Phase 22-Derivatives-Foundation §AC row 33"
       ],
       "stable_test_id": "T22-010",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestIMDeltaMargin_|TestIMVegaAndCurvature|TestIMVolGroupFor|TestUMRAdmissionGate"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestPgUMRIMAssess_PersistAndIdempotency|TestPgUMRIM_DownMigration",
+          "needs": "pg"
+        }
+      ]
     },
     {
       "criterion_id": 147,
@@ -4025,7 +4250,20 @@
         "Phase 22-Derivatives-Foundation §AC row 32"
       ],
       "stable_test_id": "T22-011",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestExerciseCutoff|TestITMBpsBoundaries|TestNextExpiryTick"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestPgxExpirySweep|TestPgxExpirySweepStaleMarkFailsClosed|TestPgxPremiumSettlesThroughGL",
+          "needs": "pg"
+        }
+      ]
     },
     {
       "criterion_id": 159,
@@ -4067,7 +4305,20 @@
         "Phase 09-Deployment-Operations §AC row 30"
       ],
       "stable_test_id": "T09-010",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/ratelimit",
+          "run": "Test"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/ratelimit",
+          "run": "TestRedis",
+          "needs": "redis"
+        }
+      ]
     },
     {
       "criterion_id": 161,
@@ -4084,7 +4335,14 @@
         "Phase 01.5-CI-CD-Validation-Harness §AC row 17"
       ],
       "stable_test_id": "T015-002",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/specdocs",
+          "run": "TestSupplyChainCIGates"
+        }
+      ]
     },
     {
       "criterion_id": 162,
@@ -4101,7 +4359,19 @@
         "Phase 09-Deployment-Operations §AC row 31"
       ],
       "stable_test_id": "T09-011",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/specdocs",
+          "run": "TestSLOPolicyDoc"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/observability",
+          "run": "TestStandardRules|TestBurnRate|TestSLO"
+        }
+      ]
     },
     {
       "criterion_id": 163,
@@ -4331,7 +4601,14 @@
         "Phase 09-Deployment-Operations §AC row 32"
       ],
       "stable_test_id": "T09-012",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/specdocs",
+          "run": "TestDORARecords"
+        }
+      ]
     },
     {
       "criterion_id": 172,
@@ -4483,7 +4760,13 @@
         "Phase 09-Deployment-Operations §AC row 35"
       ],
       "stable_test_id": "T09-013",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "bin",
+          "binary": "shard-swap"
+        }
+      ]
     },
     {
       "criterion_id": 178,
@@ -4529,7 +4812,20 @@
         "Phase 09-Deployment-Operations §AC row 36"
       ],
       "stable_test_id": "T09-014",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/archiver",
+          "run": "Test"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/archiver",
+          "run": "TestIntegration|TestPg",
+          "needs": "pg"
+        }
+      ]
     },
     {
       "criterion_id": 180,
@@ -4597,7 +4893,14 @@
         "Phase 21-Compliance-AML §AC row 56"
       ],
       "stable_test_id": "T21-017",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/compliance",
+          "run": "TestGlobalCode|Test55Principle|TestSubmitAssessment"
+        }
+      ]
     },
     {
       "criterion_id": 183,
@@ -4614,7 +4917,14 @@
         "Phase 09-Deployment-Operations §AC row 37"
       ],
       "stable_test_id": "T09-015",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/incident",
+          "run": "Test"
+        }
+      ]
     },
     {
       "criterion_id": 184,
@@ -4831,7 +5141,14 @@
         "Phase 09-Deployment-Operations §AC row 38"
       ],
       "stable_test_id": "T09-016",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/specdocs",
+          "run": "TestCapacityDocs"
+        }
+      ]
     },
     {
       "criterion_id": 192,
@@ -5020,7 +5337,19 @@
         "Phase 22-Derivatives-Foundation §AC row 38"
       ],
       "stable_test_id": "T22-014",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gtest",
+          "binary": "test_implied",
+          "filter": "ImpliedMatcher.ImpliedInSwapFromOutrights:ImpliedMatcher.ImpliedInSellConsumesBidSideCombo:ImpliedMatcher.MultiLevelComboWalk:ImpliedMatcher.SmallestLegLimitsCombo:ImpliedMatcher.BetterLinkWinsThenTiebreakLinkId"
+        },
+        {
+          "kind": "gtest",
+          "binary": "test_implied_engine",
+          "filter": "ImpliedEngine.ImpliedInFillThroughIngress"
+        }
+      ]
     },
     {
       "criterion_id": 200,
@@ -5037,7 +5366,19 @@
         "Phase 22-Derivatives-Foundation §AC row 39"
       ],
       "stable_test_id": "T22-015",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gtest",
+          "binary": "test_implied",
+          "filter": "ImpliedMatcher.ImpliedOutFarFromSwapPlusNear:ImpliedMatcher.RestingOutBidImpliedOut"
+        },
+        {
+          "kind": "gtest",
+          "binary": "test_implied_engine",
+          "filter": "ImpliedEngine.ImpliedOutFillThroughIngress:ImpliedEngine.RestingOutFillsOnLegArrival"
+        }
+      ]
     },
     {
       "criterion_id": 201,
@@ -5054,7 +5395,19 @@
         "Phase 22-Derivatives-Foundation §AC row 40"
       ],
       "stable_test_id": "T22-016",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gtest",
+          "binary": "test_implied",
+          "filter": "ImpliedMatcher.WalJournalsBeforeEachFill:ImpliedMatcher.WalFaultHaltsCombo:ImpliedMatcher.NoPhantomRestingOrders:ImpliedMatcher.EvaluateIncomingFullDepth:ImpliedMatcher.PostOnlyProbesWithoutMutation"
+        },
+        {
+          "kind": "gtest",
+          "binary": "test_implied_engine",
+          "filter": "ImpliedEngine.OcoSiblingCancelsOnImpliedDeath:ImpliedEngine.CurveIngressRoutesAndDrains"
+        }
+      ]
     },
     {
       "criterion_id": 202,
@@ -5343,7 +5696,19 @@
         "Phase 09-Deployment-Operations §AC row 41"
       ],
       "stable_test_id": "T09-022",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/specdocs",
+          "run": "TestRetentionPolicyDoc"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/archiver",
+          "run": "TestLifecycle|TestRetention"
+        }
+      ]
     },
     {
       "criterion_id": 213,
@@ -5909,7 +6274,14 @@
         "Phase 09-Deployment-Operations §AC row 43"
       ],
       "stable_test_id": "T09-024",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/archiver",
+          "run": "Test"
+        }
+      ]
     },
     {
       "criterion_id": 234,
@@ -6045,7 +6417,15 @@
         "Phase 09-Deployment-Operations §AC row 44"
       ],
       "stable_test_id": "T09-025",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/middleware",
+          "run": "TestCancelExempt|TestShedObservabilityExempt",
+          "needs": "redis"
+        }
+      ]
     },
     {
       "criterion_id": 239,
@@ -6260,7 +6640,25 @@
         "Phase 22-Derivatives-Foundation §AC row 39"
       ],
       "stable_test_id": "T22-017",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestCheckExerciseWindow|TestAssignProRata|TestAssignmentSeedDeterministic"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestPgxManualExerciseAuctionGate",
+          "needs": "pg"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/options",
+          "run": "TestAssignProRata|TestAssignTieBreak|TestAssignFailures|TestAmericanInvalidInputs|TestAmericanDeterminism"
+        }
+      ]
     },
     {
       "criterion_id": 248,
@@ -6277,7 +6675,14 @@
         "Phase 22-Derivatives-Foundation §AC row 40"
       ],
       "stable_test_id": "T22-018",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestIMSpreadRelief_AppliesAndCaps|TestIMSpreadRelief_DoubleConsumeFailsClosed|TestIMSpreadRelief_ResidualLegsStillAggregate"
+        }
+      ]
     },
     {
       "criterion_id": 249,
@@ -6324,7 +6729,14 @@
         "Phase 23-Market-Data-Products §AC row 16"
       ],
       "stable_test_id": "T23-005",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/marketdata",
+          "run": "TestGreeksFeed_CadenceAndGateDefaults|TestGreeksFeed_LatticeModelForAmerican|TestGreeksFeed_NoContractsPublishesEmptyMatrix|TestGreeksFeed_PublishesGKMatrix|TestGreeksFeed_SnapshotStoreRowShape|TestGreeksFeed_StaleFreezesNeverFabricates"
+        }
+      ]
     },
     {
       "criterion_id": 251,
@@ -6727,7 +7139,20 @@
         "Phase 08-Integration-Testing §AC row 11"
       ],
       "stable_test_id": "TBN-266",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/demo",
+          "run": "Test"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/demo",
+          "run": "TestPg",
+          "needs": "pg"
+        }
+      ]
     },
     {
       "criterion_id": 267,
@@ -6840,7 +7265,26 @@
         "Phase 12-User-Self-Service §AC row 27"
       ],
       "stable_test_id": "TBN-270",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/auth",
+          "run": "TestWebAuthnChallengeUserBinding|TestWebAuthnRegistrationChallengeSingleUse|TestWebAuthnUnknownChallengeFailsClosed|TestWebAuthnUserAdapter"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/auth",
+          "run": "TestPgWebAuthnCredentialStore",
+          "needs": "pg"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/auth",
+          "run": "TestRedisWebAuthnChallengeSingleUse",
+          "needs": "redis"
+        }
+      ]
     },
     {
       "criterion_id": 271,
@@ -6857,7 +7301,26 @@
         "Phase 12-User-Self-Service §AC row 28"
       ],
       "stable_test_id": "TBN-271",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/auth",
+          "run": "TestValidateAntiPhishingCode|TestAntiPhishBanner|TestAntiPhishUnsetBanner|TestSessionRevokeAllAndList|TestSessionRevokeAllExceptKeepsCurrent|TestSessionIssueValidateRevoke"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/auth",
+          "run": "TestPgAntiPhishingCode|TestPgLoginHistory",
+          "needs": "pg"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/accounts",
+          "run": "TestIntegrationFreezeLifecycle|TestIntegrationEmergencyFreezeHappyPath|TestIntegrationUnfreezeRequestFlow|TestFreezeHandlerRequiresRoleAndApprover",
+          "needs": "pg"
+        }
+      ]
     },
     {
       "criterion_id": 272,
@@ -7234,7 +7697,20 @@
         "Phase 12-User-Self-Service §AC row 29"
       ],
       "stable_test_id": "TBN-285",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/delegation",
+          "run": "TestRoleCapabilityMatrix|TestScopeContainment|TestPolicyApplies|TestPolicyAppliesThresholds|TestRoleActionMatrix|TestValidRole|TestOpActionMapping"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/delegation",
+          "run": "TestIntegrationDelegationLifecycle|TestIntegrationApprovals|TestIntegrationDelegationGuards|TestIntegrationApprovalExpirySweep|TestIntegrationRevokeAll",
+          "needs": "pg"
+        }
+      ]
     },
     {
       "criterion_id": 286,
@@ -7642,7 +8118,14 @@
         "Phase 02.5-Engine-Soak-Benchmark §AC row 11"
       ],
       "stable_test_id": "ERR-300",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/specdocs",
+          "run": "TestSoakEvidence72h"
+        }
+      ]
     },
     {
       "criterion_id": 301,
@@ -7821,7 +8304,13 @@
         "Phase 08-Integration-Testing §AC row 15"
       ],
       "stable_test_id": "ERR-307",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "bin",
+          "binary": "error-scenarios"
+        }
+      ]
     },
     {
       "criterion_id": 308,
@@ -7838,7 +8327,14 @@
         "Phase 08.5-PreProduction-LoadTest §AC row 12"
       ],
       "stable_test_id": "ERR-308",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/specdocs",
+          "run": "TestLoadEvidence"
+        }
+      ]
     },
     {
       "criterion_id": 309,
@@ -7927,7 +8423,26 @@
         "Phase 12-User-Self-Service §AC row 30"
       ],
       "stable_test_id": "ERR-312",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/auth",
+          "run": "TestWebAuthnCloneResponseRevokesAndFreezes"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/auth",
+          "run": "TestRedisLockoutThresholdAndLock",
+          "needs": "redis"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/accounts",
+          "run": "TestIntegrationEmergencyFreezePartialFailure|TestIntegrationEmergencyFreezeCancelRetriesRecover|TestIntegrationEmergencyFreezeCancelExhausted",
+          "needs": "pg"
+        }
+      ]
     },
     {
       "criterion_id": 313,
@@ -8234,7 +8749,20 @@
         "Phase 22-Derivatives-Foundation §AC row 41"
       ],
       "stable_test_id": "ERR-324",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/options",
+          "run": "TestLatticeNonConvergence|TestNonConvergenceCode|TestLatticeProbabilityBreach|TestMarkStale"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestPgxExpirySweepStaleMarkFailsClosed",
+          "needs": "pg"
+        }
+      ]
     },
     {
       "criterion_id": 325,
@@ -8251,7 +8779,14 @@
         "Phase 23-Market-Data-Products §AC row 19"
       ],
       "stable_test_id": "ERR-325",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/marketdata",
+          "run": "TestHistoryQueryGuardTimeout|TestHistoryCacheKeyDeterministic|TestMaskParticipantFields|TestMaskPreOpenWindowed|TestCacheGetPutBestEffort|TestOrderDispatchTimeout"
+        }
+      ]
     },
     {
       "criterion_id": 326,
@@ -8405,7 +8940,14 @@
         "Phase 09-Deployment-Operations §AC row 47"
       ],
       "stable_test_id": "GOV-331",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/specdocs",
+          "run": "TestBCPDoc"
+        }
+      ]
     },
     {
       "criterion_id": 332,
@@ -8422,7 +8964,19 @@
         "Phase 13-Production-Hardening §AC row 29"
       ],
       "stable_test_id": "GOV-332",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/specdocs",
+          "run": "TestVDPPolicyPublished"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/security",
+          "run": "TestVDPRegisterLifecycle|TestVDPImmutableMilestones|TestVDPSLASweep|TestVDPPentestSameQueue|TestVDPChangeFreezeExpedited|TestVDPRejectedRebuttal"
+        }
+      ]
     },
     {
       "criterion_id": 333,
@@ -8468,7 +9022,14 @@
         "Phase 09-Deployment-Operations §AC row 48"
       ],
       "stable_test_id": "OPS-334",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/watchdog",
+          "run": "Test"
+        }
+      ]
     },
     {
       "criterion_id": 335,
@@ -8619,7 +9180,14 @@
         "Phase 09-Deployment-Operations §AC row 49"
       ],
       "stable_test_id": "MAT-340",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/observability",
+          "run": "Test"
+        }
+      ]
     },
     {
       "criterion_id": 341,
@@ -8636,7 +9204,20 @@
         "Phase 12-User-Self-Service §AC row 31"
       ],
       "stable_test_id": "MAT-341",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/compliance",
+          "run": "TestVendorClients_FailClosed|TestScreenOnboardingPEPHitRoutesToReview|TestGeoGateRetailBlockMatrix|TestOverdueReviews|TestMemoryScreenQueueFIFODedupeRecovery|TestAdverseMediaSeverityRouting"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/compliance",
+          "run": "TestITSelfCerts|TestITSelfCertBackfill|TestITSelfCertSealedAtRest|TestITSelfCertUnseal|TestInsertSelfCertSealFailureFailsClosed",
+          "needs": "pg"
+        }
+      ]
     },
     {
       "criterion_id": 342,
@@ -8766,7 +9347,14 @@
         "Phase 22-Derivatives-Foundation §AC row 42"
       ],
       "stable_test_id": "MAT-346",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/options",
+          "run": "TestAmericanGeEuropean|TestAmericanStrictPremium|TestLatticeConvergence|TestLatticeNonConvergence|TestAssignProRata|TestBuildFullSurface|TestFallbackHierarchy|TestBarrierKOBoundedByVanilla|TestBarrierAlreadyKnocked"
+        }
+      ]
     },
     {
       "criterion_id": 347,
@@ -8871,7 +9459,20 @@
         "Phase 09-Deployment-Operations §AC row 50"
       ],
       "stable_test_id": "MAT-350",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/fleet",
+          "run": "Test"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/fleet",
+          "run": "TestIntegration",
+          "needs": "pg redis"
+        }
+      ]
     },
     {
       "criterion_id": 351,
@@ -9069,7 +9670,14 @@
         "Phase 23-Market-Data-Products §AC row 20"
       ],
       "stable_test_id": "MAT-358",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/marketdata",
+          "run": "TestProjectSwapRateDayNoAccruals|TestProjectSwapRateDayHolidaySpan|TestProjectSwapRateDayPerSideSplit|TestProjectSwapRateDayTripleWednesday|TestWriteSwapRateDaysCSV"
+        }
+      ]
     },
     {
       "criterion_id": 359,
@@ -9086,7 +9694,14 @@
         "Phase 23-Market-Data-Products §AC row 21"
       ],
       "stable_test_id": "MAT-359",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/marketdata",
+          "run": "TestTakerFlowBuckets|TestTakerFlowQueryError|TestTakerFlowStoreNotWired|TestTakerFlowWindow|TestTakerFlowWindowZeroSell|TestSentimentTakerFlowWindowBounded|TestSentimentChannelRegistrationIdempotent|TestAggregateCohortConcentration|TestAggregateCohortEmpty|TestLatestCohortHorizon"
+        }
+      ]
     },
     {
       "criterion_id": 360,
@@ -9528,7 +10143,20 @@
         "Phase 14-Extended-Features §AC row 42"
       ],
       "stable_test_id": "MAT-376",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/accounts",
+          "run": "TestTargetMarketInputValidation|TestTargetMarketOverdue|TestProductProfileInScope"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/accounts",
+          "run": "TestIntegration.*TargetMarket|TestIntegration.*Product",
+          "needs": "pg"
+        }
+      ]
     },
     {
       "criterion_id": 377,
@@ -9620,7 +10248,19 @@
         "Phase 23-Market-Data-Products §AC row 22"
       ],
       "stable_test_id": "MAT-380",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/analytics",
+          "run": "TestTCA_ArrivalSlippageBuy|TestTCA_ArrivalSlippageSellSign|TestTCA_ECBFixSlippage|TestTCA_VWAPSlippage|TestTCA_AbsentSourcesYieldNullRow|TestTCA_ImprovementZeroDeltaAndTTL|TestTCA_MissingFixRecordedNotFabricated|TestTCA_PriceImprovementFromLimitFallback|TestTCA_PriceImprovementFromPreventionEvent|TestTCA_SinkFailurePropagates|TestCHTCAReplayDedup|TestCHTCARoundTrip"
+        },
+        {
+          "kind": "gotest",
+          "pkg": "./internal/marketdata",
+          "run": "TestVenuePerformanceUptimeUnknown|TestTradesPerTierRequiresLookup|TestCostPreview_RawSpreadCommission|TestCostPreview_SpreadMarkupModel"
+        }
+      ]
     },
     {
       "criterion_id": 381,
@@ -9957,7 +10597,15 @@
         "Phase 22-Derivatives-Foundation §AC row 43"
       ],
       "stable_test_id": "T22-019",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestPgxPremiumInsufficientQueuesMarginCall|TestPgxPremiumSettlesThroughGL",
+          "needs": "pg"
+        }
+      ]
     },
     {
       "criterion_id": 394,
@@ -10027,7 +10675,14 @@
         "Phase 22-Derivatives-Foundation §AC row 35"
       ],
       "stable_test_id": "MAT-396",
-      "status": "PLANNED"
+      "status": "EXECUTABLE",
+      "bindings": [
+        {
+          "kind": "gotest",
+          "pkg": "./internal/derivatives",
+          "run": "TestDayCountBoundary|TestForwardRateDCCBoundaryGBPUSD|TestForwardRateUSDJPYBoth360|TestSwapPricingPoints|TestNdfSettlementAmountMath|TestPricerForwardEURUSD"
+        }
+      ]
     },
     {
       "criterion_id": 397,

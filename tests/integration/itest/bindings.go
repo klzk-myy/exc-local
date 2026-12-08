@@ -1618,4 +1618,300 @@ var CriterionBindings = map[int][]Binding{
 		{Kind: BindGoTest, Pkg: "./internal/funding",
 			Run: "TestITSuspenseAndRailPayments", Needs: "pg"},
 	},
+
+	// ---------- Phase 22 (FX derivatives) ----------
+	57: { // forward rate per-currency day-count (ACT/360 vs ACT/365)
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestForwardRateDCCBoundaryGBPUSD|TestForwardRateUSDJPYBoth360|TestForwardRateParityIdentity|TestDayCountBoundary|TestPricerForwardEURUSD|TestForwardRateRejectsNonPositiveInputs|TestForwardRateRoundTripConsistency"},
+	},
+	58: { // NDF cash settlement at fixing with reference rate
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestNdfCashSettlementBuySide|TestNdfCashSettlementSellSidePays|TestNdfSettlementAmountMath|TestNdfBookingNoPhysicalLegs|TestNdfBenchmarkUnavailable|TestNdfValidation"},
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestRollNdfFixing|TestNdfFixingAfterSettleRejected|TestPgxFixingOutcomeAtomic", Needs: "pg"},
+	},
+	59: { // FX swap near+far legs with respective value dates
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestSwapBookingLegs|TestCheckSwapDates|TestSwapPricingPoints|TestSwapValidationFailures|TestSwapPartialRollup"},
+	},
+	60: { // vanilla option BSGK pricing
+		{Kind: BindGoTest, Pkg: "./internal/options",
+			Run: "TestVanillaKnownValue|TestPutCallParity|TestVanillaATMBounds|TestVanillaMonotonicity|TestEuropeanLatticeVsGK|TestVanillaExpired|TestInvalidInputs"},
+	},
+	61: { // barrier knock-in/knock-out monitoring
+		{Kind: BindGoTest, Pkg: "./internal/options",
+			Run: "TestMonitorKnockUpOut|TestMonitorKnockDownIn|TestBarrierKOBoundedByVanilla|TestBarrierInOutParity|TestBarrierFarAway|TestBarrierAlreadyKnocked"},
+	},
+	62: { // Greeks computed real-time
+		{Kind: BindGoTest, Pkg: "./internal/options",
+			Run: "TestGreeksSanity"},
+	},
+	63: { // implied volatility surface from market data
+		{Kind: BindGoTest, Pkg: "./internal/options",
+			Run: "TestBuildFullSurface|TestImpliedVolRoundTrip|TestImpliedVolFailures|TestFallbackHierarchy|TestResolveCurveSnapshot|TestSurfaceDeterminism|TestSurfaceInvalidInputs"},
+	},
+	64: { // exercise: European expiry-only vs American any-time
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestCheckExerciseWindow|TestExerciseCutoff"},
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestPgxManualExerciseCash|TestPgxManualExerciseAfterCutoffRejected|TestPgxManualExerciseAuctionGate", Needs: "pg"},
+		{Kind: BindGoTest, Pkg: "./internal/options",
+			Run: "TestAmericanGeEuropean|TestAmericanStrictPremium|TestDecideExercise|TestVanillaRejectsAmerican"},
+	},
+	131: { // algo + derivative order params persisted (strike/expiry/oco_group_id/algo_params/…)
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestPgxContractStoreRoundTrip", Needs: "pg"},
+		{Kind: BindGoTest, Pkg: "./internal/orders",
+			Run: "TestITBracketFillCascade|TestITOrderListActivation|TestSubmitOCO_", Needs: "pg"},
+	},
+	146: { // IM UMR/SIMM-consistent + ISDA/CSA agreement gating
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestIMDeltaMargin_|TestIMVegaAndCurvature|TestIMVolGroupFor|TestUMRAdmissionGate"},
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestPgUMRIMAssess_PersistAndIdempotency|TestPgUMRIM_DownMigration", Needs: "pg"},
+	},
+	158: { // expiry processing: 15:00 UTC cutoff, ≥0.5% ITM auto-exercise, premium T+2
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestExerciseCutoff|TestITMBpsBoundaries|TestNextExpiryTick"},
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestPgxExpirySweep|TestPgxExpirySweepStaleMarkFailsClosed|TestPgxPremiumSettlesThroughGL", Needs: "pg"},
+	},
+	199: { // implied-in liquidity from outright books
+		{Kind: BindGTest, Binary: "test_implied",
+			Filter: "ImpliedMatcher.ImpliedInSwapFromOutrights:ImpliedMatcher.ImpliedInSellConsumesBidSideCombo:ImpliedMatcher.MultiLevelComboWalk:ImpliedMatcher.SmallestLegLimitsCombo:ImpliedMatcher.BetterLinkWinsThenTiebreakLinkId"},
+		{Kind: BindGTest, Binary: "test_implied_engine",
+			Filter: "ImpliedEngine.ImpliedInFillThroughIngress"},
+	},
+	200: { // implied-out liquidity from spread books
+		{Kind: BindGTest, Binary: "test_implied",
+			Filter: "ImpliedMatcher.ImpliedOutFarFromSwapPlusNear:ImpliedMatcher.RestingOutBidImpliedOut"},
+		{Kind: BindGTest, Binary: "test_implied_engine",
+			Filter: "ImpliedEngine.ImpliedOutFillThroughIngress:ImpliedEngine.RestingOutFillsOnLegArrival"},
+	},
+	201: { // atomic cross-book matching, no race conditions
+		{Kind: BindGTest, Binary: "test_implied",
+			Filter: "ImpliedMatcher.WalJournalsBeforeEachFill:ImpliedMatcher.WalFaultHaltsCombo:ImpliedMatcher.NoPhantomRestingOrders:ImpliedMatcher.EvaluateIncomingFullDepth:ImpliedMatcher.PostOnlyProbesWithoutMutation"},
+		{Kind: BindGTest, Binary: "test_implied_engine",
+			Filter: "ImpliedEngine.OcoSiblingCancelsOnImpliedDeath:ImpliedEngine.CurveIngressRoutesAndDrains"},
+	},
+	247: { // American intra-day exercise ≤5s + liquidation block + assignments table
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestCheckExerciseWindow|TestAssignProRata|TestAssignmentSeedDeterministic"},
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestPgxManualExerciseAuctionGate", Needs: "pg"},
+		{Kind: BindGoTest, Pkg: "./internal/options",
+			Run: "TestAssignProRata|TestAssignTieBreak|TestAssignFailures|TestAmericanInvalidInputs|TestAmericanDeterminism"},
+	},
+	248: { // option spread offsets: verticals/straddles/strangles/calendar, PORTFOLIO only
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestIMSpreadRelief_AppliesAndCaps|TestIMSpreadRelief_DoubleConsumeFailsClosed|TestIMSpreadRelief_ResidualLegsStillAggregate"},
+	},
+	324: { // pricing solvers fail gracefully on non-convergence; exercise shortfall → liquidation
+		{Kind: BindGoTest, Pkg: "./internal/options",
+			Run: "TestLatticeNonConvergence|TestNonConvergenceCode|TestLatticeProbabilityBreach|TestMarkStale"},
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestPgxExpirySweepStaleMarkFailsClosed", Needs: "pg"},
+	},
+	346: { // American lattice + IV surface fallback + pro-rata + discrete barrier
+		{Kind: BindGoTest, Pkg: "./internal/options",
+			Run: "TestAmericanGeEuropean|TestAmericanStrictPremium|TestLatticeConvergence|TestLatticeNonConvergence|TestAssignProRata|TestBuildFullSurface|TestFallbackHierarchy|TestBarrierKOBoundedByVanilla|TestBarrierAlreadyKnocked"},
+	},
+	393: { // premium settlement failure → PREMIUM_INSUFFICIENT + margin-call workflow
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestPgxPremiumInsufficientQueuesMarginCall|TestPgxPremiumSettlesThroughGL", Needs: "pg"},
+	},
+	396: { // per-currency day-count in all forward/swap/NDF pricing
+		{Kind: BindGoTest, Pkg: "./internal/derivatives",
+			Run: "TestDayCountBoundary|TestForwardRateDCCBoundaryGBPUSD|TestForwardRateUSDJPYBoth360|TestSwapPricingPoints|TestNdfSettlementAmountMath|TestPricerForwardEURUSD"},
+	},
+
+	// ---------- Phase 12 (self-service & notifications) ----------
+	100: { // notification delivery: multi-channel, retry/backoff, tracking
+		{Kind: BindGoTest, Pkg: "./internal/notifications",
+			Run: "TestDispatchDelivers|TestDispatchRetriesThenDeadLetters|TestDispatchTransientErrorRetriesBounded|TestDispatchQuietHoursDefersNonCritical|TestDispatchCriticalBypassesQuietHours|TestDispatchSuppressesOptedOutChannel|TestDispatchUnroutableSuppresses|TestPreferencesDefaults|TestPreferencesMatrixOverride|TestPreferencesValidate"},
+		{Kind: BindGoTest, Pkg: "./internal/notifications",
+			Run: "TestPgDeliveryLifecycleAndDeadLetter|TestPgRecipientAndAntiPhish|TestPgPreferencesRoundTrip", Needs: "pg"},
+		{Kind: BindGoTest, Pkg: "./internal/notifications",
+			Run: "TestRedisQueueRoundTrip", Needs: "redis"},
+	},
+	270: { // WebAuthn/passkeys: challenge, origin, signature, counter
+		{Kind: BindGoTest, Pkg: "./internal/auth",
+			Run: "TestWebAuthnChallengeUserBinding|TestWebAuthnRegistrationChallengeSingleUse|TestWebAuthnUnknownChallengeFailsClosed|TestWebAuthnUserAdapter"},
+		{Kind: BindGoTest, Pkg: "./internal/auth",
+			Run: "TestPgWebAuthnCredentialStore", Needs: "pg"},
+		{Kind: BindGoTest, Pkg: "./internal/auth",
+			Run: "TestRedisWebAuthnChallengeSingleUse", Needs: "redis"},
+	},
+	271: { // anti-phishing codes + login/device history + session revocation + emergency freeze
+		{Kind: BindGoTest, Pkg: "./internal/auth",
+			Run: "TestValidateAntiPhishingCode|TestAntiPhishBanner|TestAntiPhishUnsetBanner|TestSessionRevokeAllAndList|TestSessionRevokeAllExceptKeepsCurrent|TestSessionIssueValidateRevoke"},
+		{Kind: BindGoTest, Pkg: "./internal/auth",
+			Run: "TestPgAntiPhishingCode|TestPgLoginHistory", Needs: "pg"},
+		{Kind: BindGoTest, Pkg: "./internal/accounts",
+			Run: "TestIntegrationFreezeLifecycle|TestIntegrationEmergencyFreezeHappyPath|TestIntegrationUnfreezeRequestFlow|TestFreezeHandlerRequiresRoleAndApprover", Needs: "pg"},
+	},
+	285: { // delegated human logins: scoped roles + M-of-N + anti-self-approval
+		{Kind: BindGoTest, Pkg: "./internal/delegation",
+			Run: "TestRoleCapabilityMatrix|TestScopeContainment|TestPolicyApplies|TestPolicyAppliesThresholds|TestRoleActionMatrix|TestValidRole|TestOpActionMapping"},
+		{Kind: BindGoTest, Pkg: "./internal/delegation",
+			Run: "TestIntegrationDelegationLifecycle|TestIntegrationApprovals|TestIntegrationDelegationGuards|TestIntegrationApprovalExpirySweep|TestIntegrationRevokeAll", Needs: "pg"},
+	},
+	312: { // lockout after 5 fails + passkey clone detection + freeze partial cancels
+		{Kind: BindGoTest, Pkg: "./internal/auth",
+			Run: "TestWebAuthnCloneResponseRevokesAndFreezes"},
+		{Kind: BindGoTest, Pkg: "./internal/auth",
+			Run: "TestRedisLockoutThresholdAndLock", Needs: "redis"},
+		{Kind: BindGoTest, Pkg: "./internal/accounts",
+			Run: "TestIntegrationEmergencyFreezePartialFailure|TestIntegrationEmergencyFreezeCancelRetriesRecover|TestIntegrationEmergencyFreezeCancelExhausted", Needs: "pg"},
+	},
+	341: { // KYC vendor/jurisdiction matrix + self-cert/TIN + FIFO record
+		{Kind: BindGoTest, Pkg: "./internal/compliance",
+			Run: "TestVendorClients_FailClosed|TestScreenOnboardingPEPHitRoutesToReview|TestGeoGateRetailBlockMatrix|TestOverdueReviews|TestMemoryScreenQueueFIFODedupeRecovery|TestAdverseMediaSeverityRouting"},
+		{Kind: BindGoTest, Pkg: "./internal/compliance",
+			Run: "TestITSelfCerts|TestITSelfCertBackfill|TestITSelfCertSealedAtRest|TestITSelfCertUnseal|TestInsertSelfCertSealFailureFailsClosed", Needs: "pg"},
+	},
+
+	// ---------- Phase 23 (market data products) ----------
+	250: { // real-time Greeks WS feed (greeks@{symbol}), premium tier, CH historical
+		{Kind: BindGoTest, Pkg: "./internal/marketdata",
+			Run: "TestGreeksFeed_CadenceAndGateDefaults|TestGreeksFeed_LatticeModelForAmerican|TestGreeksFeed_NoContractsPublishesEmptyMatrix|TestGreeksFeed_PublishesGKMatrix|TestGreeksFeed_SnapshotStoreRowShape|TestGreeksFeed_StaleFreezesNeverFabricates"},
+	},
+	325: { // historical queries: timeouts + caching + pre-open participant masking
+		{Kind: BindGoTest, Pkg: "./internal/marketdata",
+			Run: "TestHistoryQueryGuardTimeout|TestHistoryCacheKeyDeterministic|TestMaskParticipantFields|TestMaskPreOpenWindowed|TestCacheGetPutBestEffort|TestOrderDispatchTimeout"},
+	},
+	358: { // per-pair swap-rate history reconciled to accruals + triple-Wednesday
+		{Kind: BindGoTest, Pkg: "./internal/marketdata",
+			Run: "TestProjectSwapRateDayNoAccruals|TestProjectSwapRateDayHolidaySpan|TestProjectSwapRateDayPerSideSplit|TestProjectSwapRateDayTripleWednesday|TestWriteSwapRateDaysCSV"},
+	},
+	359: { // taker buy/sell ratios + positioning bands + cohort guards + no leakage
+		{Kind: BindGoTest, Pkg: "./internal/marketdata",
+			Run: "TestTakerFlowBuckets|TestTakerFlowQueryError|TestTakerFlowStoreNotWired|TestTakerFlowWindow|TestTakerFlowWindowZeroSell|TestSentimentTakerFlowWindowBounded|TestSentimentChannelRegistrationIdempotent|TestAggregateCohortConcentration|TestAggregateCohortEmpty|TestLatestCohortHorizon"},
+	},
+	380: { // public spreads/latency/fill-rate/uptime aggregates → TCA/SLO reconcile
+		{Kind: BindGoTest, Pkg: "./internal/analytics",
+			Run: "TestTCA_ArrivalSlippageBuy|TestTCA_ArrivalSlippageSellSign|TestTCA_ECBFixSlippage|TestTCA_VWAPSlippage|TestTCA_AbsentSourcesYieldNullRow|TestTCA_ImprovementZeroDeltaAndTTL|TestTCA_MissingFixRecordedNotFabricated|TestTCA_PriceImprovementFromLimitFallback|TestTCA_PriceImprovementFromPreventionEvent|TestTCA_SinkFailurePropagates|TestCHTCAReplayDedup|TestCHTCARoundTrip"},
+		{Kind: BindGoTest, Pkg: "./internal/marketdata",
+			Run: "TestVenuePerformanceUptimeUnknown|TestTradesPerTierRequiresLookup|TestCostPreview_RawSpreadCommission|TestCostPreview_SpreadMarkupModel"},
+	},
+
+	// ---------- Phase 9 (deployment & ops) ----------
+	88: { // cache warming: P0 ≤30s / P1 ≤5s after recovery
+		{Kind: BindGoTest, Pkg: "./internal/cache", Run: "TestWarm", Needs: "redis"},
+	},
+	89: { // feature flags: per-tier/per-account/global + canary
+		{Kind: BindGoTest, Pkg: "./internal/flags", Run: "Test"},
+		{Kind: BindGoTest, Pkg: "./internal/flags", Run: "TestPg|TestRedis|TestIntegration", Needs: "pg redis"},
+	},
+	90: { // post-mortem structured template + 48h SLA discipline
+		{Kind: BindGoTest, Pkg: "./internal/specdocs", Run: "TestPostMortemTemplate"},
+		{Kind: BindGoTest, Pkg: "./internal/incident", Run: "TestPostMortem|TestPostmortem|TestSLA"},
+	},
+	99: { // WS market-data SLA evidence: p99 ≤100ms on record
+		{Kind: BindGoTest, Pkg: "./internal/specdocs", Run: "TestWSSlaEvidence"},
+	},
+	109: { // quarterly external pentest + annual red team — suite itself is the evidence
+		{Kind: BindBin, Binary: "pentest"},
+	},
+	112: { // OTel trace_id continuity HTTP → Aeron → C++ core
+		{Kind: BindGoTest, Pkg: "./internal/tracing", Run: "Test"},
+		{Kind: BindGoTest, Pkg: "./internal/middleware", Run: "TestTracing"},
+		{Kind: BindGoTest, Pkg: "./internal/orders", Run: "TestConsumer_StripsTraceBlockAndContinuesSpan|TestConsumer_UntracedFrameStillDecodes"},
+	},
+	113: { // blue-green deploy + rollback script exercised
+		{Kind: BindBin, Binary: "bluegreen-gate"},
+	},
+	114: { // runbooks document 47+ alert types — specdocs counts, fails honestly at 43
+		{Kind: BindGoTest, Pkg: "./internal/specdocs", Run: "TestRunbookAlertCoverage"},
+	},
+	115: { // tabletop: 4 scenarios under SLA — report + executed drill legs
+		{Kind: BindGoTest, Pkg: "./internal/specdocs", Run: "TestTabletopReport"},
+	},
+	116: { // graceful load shedding under extreme load
+		{Kind: BindGoTest, Pkg: "./internal/middleware",
+			Run: "TestShedActivatesAbove500|TestShedHysteresis|TestShedTierOrder|TestShedFractionDeterministic|TestCapacityWatermarks|TestShedMissingDepth", Needs: "redis"},
+	},
+	117: { // cache warm auto-fires after recovery/deploy
+		{Kind: BindGoTest, Pkg: "./internal/cache", Run: "TestWarm|TestAuto|TestRecovery|TestDeploy", Needs: "redis"},
+	},
+	127: { // PTP IEEE 1588 discipline within 100µs
+		{Kind: BindGoTest, Pkg: "./internal/timesync", Run: "Test"},
+	},
+	160: { // edge protection in front of public endpoints — gateway rate-limit/IP-ban layer
+		{Kind: BindGoTest, Pkg: "./internal/ratelimit", Run: "Test"},
+		{Kind: BindGoTest, Pkg: "./internal/ratelimit", Run: "TestRedis", Needs: "redis"},
+	},
+	161: { // supply-chain gates in CI: SAST + govulncheck + npm audit + Trivy
+		{Kind: BindGoTest, Pkg: "./internal/specdocs", Run: "TestSupplyChainCIGates"},
+	},
+	162: { // SLO + error-budget policy + burn-rate alerting
+		{Kind: BindGoTest, Pkg: "./internal/specdocs", Run: "TestSLOPolicyDoc"},
+		{Kind: BindGoTest, Pkg: "./internal/observability", Run: "TestStandardRules|TestBurnRate|TestSLO"},
+	},
+	171: { // DORA ICT inventory, incident reporting, third-party register
+		{Kind: BindGoTest, Pkg: "./internal/specdocs", Run: "TestDORARecords"},
+	},
+	177: { // bare-metal engine drain/swap/verify with zero lost orders
+		{Kind: BindBin, Binary: "shard-swap"},
+	},
+	179: { // PG partition archival >90d → compressed → S3
+		{Kind: BindGoTest, Pkg: "./internal/archiver", Run: "Test"},
+		{Kind: BindGoTest, Pkg: "./internal/archiver",
+			Run: "TestArchiveAndRestorePartition|TestArchiveReattachesOnUploadFailure|TestDroppedPartitionQueryFails", Needs: "pg"},
+	},
+	182: { // FX Global Code 55-principle self-assessment + commitment statement
+		{Kind: BindGoTest, Pkg: "./internal/compliance", Run: "TestGlobalCode|Test55Principle|TestSubmitAssessment"},
+	},
+	183: { // incident classification P0-P3 + escalation SLA
+		{Kind: BindGoTest, Pkg: "./internal/incident", Run: "Test"},
+	},
+	191: { // capacity sizing models 50k TPS + storage growth proof
+		{Kind: BindGoTest, Pkg: "./internal/specdocs", Run: "TestCapacityDocs"},
+	},
+	212: { // unified data-retention policy: periods + mechanism + basis
+		{Kind: BindGoTest, Pkg: "./internal/specdocs", Run: "TestRetentionPolicyDoc"},
+		{Kind: BindGoTest, Pkg: "./internal/archiver", Run: "TestLifecycle|TestRetention"},
+	},
+	233: { // hot-warm-cold tiering PG→ClickHouse→S3 automated
+		{Kind: BindGoTest, Pkg: "./internal/archiver", Run: "Test"},
+	},
+	238: { // cancel exempt from load shedding unconditionally + priority path
+		{Kind: BindGoTest, Pkg: "./internal/middleware", Run: "TestCancelExempt|TestShedObservabilityExempt", Needs: "redis"},
+	},
+	266: { // isolated demo env mirrors prod REST/WS/FIX, virtual funds, no banking
+		{Kind: BindGoTest, Pkg: "./internal/demo", Run: "Test"},
+		{Kind: BindGoTest, Pkg: "./internal/demo", Run: "Test.*Integration", Needs: "pg"},
+	},
+	300: { // 72h crash-free soak evidence — asserts artifact duration honestly
+		{Kind: BindGoTest, Pkg: "./internal/specdocs", Run: "TestSoakEvidence72h"},
+	},
+	307: { // end-to-end error propagation REST/WS/FIX/Aeron scenario suite
+		{Kind: BindBin, Binary: "error-scenarios"},
+	},
+	308: { // high-stress error-injection + circuit-breaker load evidence
+		{Kind: BindGoTest, Pkg: "./internal/specdocs", Run: "TestLoadEvidence"},
+	},
+	331: { // BCP stand-down vs go-forward criteria + alternate-site modes
+		{Kind: BindGoTest, Pkg: "./internal/specdocs", Run: "TestBCPDoc"},
+	},
+	332: { // vulnerability disclosure program: published scope/safe harbor + register SLAs
+		{Kind: BindGoTest, Pkg: "./internal/specdocs", Run: "TestVDPPolicyPublished"},
+		{Kind: BindGoTest, Pkg: "./internal/security",
+			Run: "TestVDPRegisterLifecycle|TestVDPImmutableMilestones|TestVDPSLASweep|TestVDPPentestSameQueue|TestVDPChangeFreezeExpedited|TestVDPRejectedRebuttal"},
+	},
+	334: { // multi-tier watchdog: hardware/systemd/in-process liveness
+		{Kind: BindGoTest, Pkg: "./internal/watchdog", Run: "Test"},
+	},
+	340: { // observability cardinality/retention/sampling budgets + burst sizing
+		{Kind: BindGoTest, Pkg: "./internal/observability", Run: "Test"},
+	},
+	350: { // env-scoped fleet inventory, dual-controlled actions, promotion direction
+		{Kind: BindGoTest, Pkg: "./internal/fleet", Run: "Test"},
+		{Kind: BindGoTest, Pkg: "./internal/fleet", Run: "TestIntegration", Needs: "pg redis"},
+	},
+	376: { // per-profile retail target markets dual-gate order entry + review
+		{Kind: BindGoTest, Pkg: "./internal/accounts",
+			Run: "TestTargetMarketInputValidation|TestTargetMarketOverdue|TestProductProfileInScope"},
+		{Kind: BindGoTest, Pkg: "./internal/accounts", Run: "TestIntegration.*TargetMarket|TestIntegration.*Product", Needs: "pg"},
+	},
 }
