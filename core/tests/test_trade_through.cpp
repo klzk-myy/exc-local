@@ -756,3 +756,28 @@ TEST(EngineCollar, FokInfeasibleWhenCollarBlocksLevels) {
 }
 
 }  // namespace
+
+// ---------------------------------------------------------------------------
+// Task 2.3.22 — cold-path diagnostic names (TtDecision / TtEventKind -> log +
+// observability spellings). Names are emitted verbatim by the Phase-07
+// surface, so each value is pinned.
+// ---------------------------------------------------------------------------
+
+TEST(TradeThroughGuardNames, DecisionNames) {
+    EXPECT_STREQ(TradeThroughGuard::decision_name(TtDecision::PASS), "PASS");
+    EXPECT_STREQ(TradeThroughGuard::decision_name(TtDecision::REJECT), "REJECT");
+    EXPECT_STREQ(TradeThroughGuard::decision_name(TtDecision::CLIP), "CLIP");
+    EXPECT_STREQ(TradeThroughGuard::decision_name(static_cast<TtDecision>(0xEE)), "UNKNOWN");
+}
+
+TEST(TradeThroughGuardNames, EventKindNames) {
+    EXPECT_STREQ(TradeThroughGuard::event_kind_name(TtEventKind::LIMIT_TRADE_THROUGH_REJECTED),
+                 "LIMIT_TRADE_THROUGH_REJECTED");
+    EXPECT_STREQ(TradeThroughGuard::event_kind_name(TtEventKind::IOC_FOK_NO_LIQUIDITY_REJECTED),
+                 "IOC_FOK_NO_LIQUIDITY_REJECTED");
+    EXPECT_STREQ(TradeThroughGuard::event_kind_name(TtEventKind::MARKET_CLIPPED_TO_QUOTE),
+                 "MARKET_CLIPPED_TO_QUOTE");
+    EXPECT_STREQ(TradeThroughGuard::event_kind_name(TtEventKind::MARKET_REMAINDER_SLIPPAGE),
+                 "MARKET_REMAINDER_SLIPPAGE");
+    EXPECT_STREQ(TradeThroughGuard::event_kind_name(static_cast<TtEventKind>(0xEE)), "UNKNOWN");
+}

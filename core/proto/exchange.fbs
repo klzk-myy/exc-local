@@ -262,13 +262,30 @@ table BasketResult {
     duration_ns: uint64;
 }
 
+/// Outbound: positive admission confirmation — emitted by the matching core
+/// ONLY after the order's ORDER_NEW row is WAL-committed and every engine
+/// admission gate has passed (validation, lifecycle, risk, liquidity,
+/// protection). Absence after a bounded wait is fail-closed evidence the
+/// order never reached a book: dead shard, ring-namespace split, unrouted
+/// instrument, wedged consumer. Rejected orders produce an OrderCancel echo
+/// instead (reject()/emit_cancel_event) — never an OrderAck — so a pending
+/// submit resolves on the FIRST of {ack, cancel echo, fill}.
+///   wal_seq: the order's own committed ORDER_NEW journal seq — lets the
+///   gateway prove the ack covers a durable row, not just an in-memory book.
+table OrderAck {
+    order_id: uint64;
+    account_id: uint64;
+    wal_seq: uint64;
+}
+
 // Union members are APPEND-ONLY: discriminants are wire-embedded ordinals —
 // inserting mid-union renumbers TradeFill/BookSnapshot and breaks compat.
 // L3OrderEvent appended for Phase-17 Task 17.3.1 -> EventType_L3OrderEvent=9.
 // BasketSubmit/BasketResult appended for IMP-PLAN Phase-3 Task 4 -> 10/11.
+// OrderAck appended for the submit-ack gate -> EventType_OrderAck=12.
 union EventType { OrderNew, OrderCancel, TradeFill, BookSnapshot, TimeTick,
                   OrderAmend, OcoLink, AuctionEvent, L3OrderEvent,
-                  BasketSubmit, BasketResult }
+                  BasketSubmit, BasketResult, OrderAck }
 
 /// Envelope for every IPC message. `type_type` carries the discriminator.
 table Event {

@@ -48,6 +48,9 @@ struct BasketSubmitBuilder;
 struct BasketResult;
 struct BasketResultBuilder;
 
+struct OrderAck;
+struct OrderAckBuilder;
+
 struct Event;
 struct EventBuilder;
 
@@ -254,11 +257,12 @@ enum EventType {
   EventType_L3OrderEvent = 9,
   EventType_BasketSubmit = 10,
   EventType_BasketResult = 11,
+  EventType_OrderAck = 12,
   EventType_MIN = EventType_NONE,
-  EventType_MAX = EventType_BasketResult
+  EventType_MAX = EventType_OrderAck
 };
 
-inline const EventType (&EnumValuesEventType())[12] {
+inline const EventType (&EnumValuesEventType())[13] {
   static const EventType values[] = {
     EventType_NONE,
     EventType_OrderNew,
@@ -271,13 +275,14 @@ inline const EventType (&EnumValuesEventType())[12] {
     EventType_AuctionEvent,
     EventType_L3OrderEvent,
     EventType_BasketSubmit,
-    EventType_BasketResult
+    EventType_BasketResult,
+    EventType_OrderAck
   };
   return values;
 }
 
 inline const char * const *EnumNamesEventType() {
-  static const char * const names[13] = {
+  static const char * const names[14] = {
     "NONE",
     "OrderNew",
     "OrderCancel",
@@ -290,13 +295,14 @@ inline const char * const *EnumNamesEventType() {
     "L3OrderEvent",
     "BasketSubmit",
     "BasketResult",
+    "OrderAck",
     nullptr
   };
   return names;
 }
 
 inline const char *EnumNameEventType(EventType e) {
-  if (flatbuffers::IsOutRange(e, EventType_NONE, EventType_BasketResult)) return "";
+  if (flatbuffers::IsOutRange(e, EventType_NONE, EventType_OrderAck)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesEventType()[index];
 }
@@ -347,6 +353,10 @@ template<> struct EventTypeTraits<exc::wire::BasketSubmit> {
 
 template<> struct EventTypeTraits<exc::wire::BasketResult> {
   static const EventType enum_value = EventType_BasketResult;
+};
+
+template<> struct EventTypeTraits<exc::wire::OrderAck> {
+  static const EventType enum_value = EventType_OrderAck;
 };
 
 bool VerifyEventType(flatbuffers::Verifier &verifier, const void *obj, EventType type);
@@ -1868,6 +1878,77 @@ inline flatbuffers::Offset<BasketResult> CreateBasketResult(
   return builder_.Finish();
 }
 
+/// Outbound: positive admission confirmation — emitted by the matching core
+/// ONLY after the order's ORDER_NEW row is WAL-committed and every engine
+/// admission gate has passed (validation, lifecycle, risk, liquidity,
+/// protection). Absence after a bounded wait is fail-closed evidence the
+/// order never reached a book: dead shard, ring-namespace split, unrouted
+/// instrument, wedged consumer. Rejected orders produce an OrderCancel echo
+/// instead (reject()/emit_cancel_event) — never an OrderAck — so a pending
+/// submit resolves on the FIRST of {ack, cancel echo, fill}.
+///   wal_seq: the order's own committed ORDER_NEW journal seq — lets the
+///   gateway prove the ack covers a durable row, not just an in-memory book.
+struct OrderAck FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
+  typedef OrderAckBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_ORDER_ID = 4,
+    VT_ACCOUNT_ID = 6,
+    VT_WAL_SEQ = 8
+  };
+  uint64_t order_id() const {
+    return GetField<uint64_t>(VT_ORDER_ID, 0);
+  }
+  uint64_t account_id() const {
+    return GetField<uint64_t>(VT_ACCOUNT_ID, 0);
+  }
+  uint64_t wal_seq() const {
+    return GetField<uint64_t>(VT_WAL_SEQ, 0);
+  }
+  bool Verify(flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<uint64_t>(verifier, VT_ORDER_ID) &&
+           VerifyField<uint64_t>(verifier, VT_ACCOUNT_ID) &&
+           VerifyField<uint64_t>(verifier, VT_WAL_SEQ) &&
+           verifier.EndTable();
+  }
+};
+
+struct OrderAckBuilder {
+  typedef OrderAck Table;
+  flatbuffers::FlatBufferBuilder &fbb_;
+  flatbuffers::uoffset_t start_;
+  void add_order_id(uint64_t order_id) {
+    fbb_.AddElement<uint64_t>(OrderAck::VT_ORDER_ID, order_id, 0);
+  }
+  void add_account_id(uint64_t account_id) {
+    fbb_.AddElement<uint64_t>(OrderAck::VT_ACCOUNT_ID, account_id, 0);
+  }
+  void add_wal_seq(uint64_t wal_seq) {
+    fbb_.AddElement<uint64_t>(OrderAck::VT_WAL_SEQ, wal_seq, 0);
+  }
+  explicit OrderAckBuilder(flatbuffers::FlatBufferBuilder &_fbb)
+        : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  flatbuffers::Offset<OrderAck> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = flatbuffers::Offset<OrderAck>(end);
+    return o;
+  }
+};
+
+inline flatbuffers::Offset<OrderAck> CreateOrderAck(
+    flatbuffers::FlatBufferBuilder &_fbb,
+    uint64_t order_id = 0,
+    uint64_t account_id = 0,
+    uint64_t wal_seq = 0) {
+  OrderAckBuilder builder_(_fbb);
+  builder_.add_wal_seq(wal_seq);
+  builder_.add_account_id(account_id);
+  builder_.add_order_id(order_id);
+  return builder_.Finish();
+}
+
 /// Envelope for every IPC message. `type_type` carries the discriminator.
 struct Event FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
   typedef EventBuilder Builder;
@@ -1923,6 +2004,9 @@ struct Event FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
   const exc::wire::BasketResult *type_as_BasketResult() const {
     return type_type() == exc::wire::EventType_BasketResult ? static_cast<const exc::wire::BasketResult *>(type()) : nullptr;
   }
+  const exc::wire::OrderAck *type_as_OrderAck() const {
+    return type_type() == exc::wire::EventType_OrderAck ? static_cast<const exc::wire::OrderAck *>(type()) : nullptr;
+  }
   bool Verify(flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<uint64_t>(verifier, VT_SEQ) &&
@@ -1976,6 +2060,10 @@ template<> inline const exc::wire::BasketSubmit *Event::type_as<exc::wire::Baske
 
 template<> inline const exc::wire::BasketResult *Event::type_as<exc::wire::BasketResult>() const {
   return type_as_BasketResult();
+}
+
+template<> inline const exc::wire::OrderAck *Event::type_as<exc::wire::OrderAck>() const {
+  return type_as_OrderAck();
 }
 
 struct EventBuilder {
@@ -2066,6 +2154,10 @@ inline bool VerifyEventType(flatbuffers::Verifier &verifier, const void *obj, Ev
     }
     case EventType_BasketResult: {
       auto ptr = reinterpret_cast<const exc::wire::BasketResult *>(obj);
+      return verifier.VerifyTable(ptr);
+    }
+    case EventType_OrderAck: {
+      auto ptr = reinterpret_cast<const exc::wire::OrderAck *>(obj);
       return verifier.VerifyTable(ptr);
     }
     default: return true;

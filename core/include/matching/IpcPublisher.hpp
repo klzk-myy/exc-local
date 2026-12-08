@@ -85,6 +85,13 @@ public:
         return publish_order_cancel(order_id, account_id, ts_ns, 0);
     }
 
+    // Positive admission confirmation (submit-ack gate): emitted once per
+    // accepted OrderNew, AFTER its ORDER_NEW row is WAL-committed — the
+    // gateway holds a pending submit until this frame (or a terminal
+    // OrderCancel echo) arrives. wal_seq is the order's own journal seq.
+    [[nodiscard]] bool publish_order_ack(uint64_t order_id, uint64_t account_id, uint64_t wal_seq,
+                                         uint64_t ts_ns) noexcept;
+
     // Aggregated top-N snapshot per the L2 wire contract (spec §10.2:
     // "Top 20 price levels per side"). Phase-08 Task 8.3.3: previously
     // serialized all levels (up to kMaxLevels/side), which both overflowed

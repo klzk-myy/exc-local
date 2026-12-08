@@ -285,6 +285,26 @@ public:
         tail().store(t + 1, std::memory_order_release);
     }
 
+    // Consumer-side ready fence: advance tail past every slot enqueued
+    // before this call; returns the count discarded. Slots committed
+    // after the head snapshot keep their index >= the stored tail and
+    // stay pending — only the pre-fence backlog is dropped, so a
+    // producer mid-write races safely either way. Tail never moves
+    // backward (h <= t is a no-op, same fail-closed bias as peek()).
+    //
+    // Use when the consumer begins serving after downtime/recovery:
+    // slots enqueued while it was absent are unowned — the producer's
+    // bounded confirm window has already lapsed, so dispatching them
+    // now would apply commands the sender terminal-rejected.
+    uint64_t discard_pending() noexcept {
+        if (!open_ || role_ != Role::Consumer) return 0;
+        const uint64_t t = tail().load(std::memory_order_acquire);
+        const uint64_t h = head().load(std::memory_order_acquire);
+        if (h <= t) return 0;
+        tail().store(h, std::memory_order_release);
+        return h - t;
+    }
+
     // Copying read for IpcChannel-compat call sites (no intermediate buffer —
     // copies straight from the slot into the caller's destination).
     int32_t read(void* buf, uint32_t buf_cap) noexcept {

@@ -654,6 +654,7 @@ TEST(PreTrade, StpModeResolution) {
               StpMode::CANCEL_NEWEST);
     // Malformed value (not the sentinel, not in the enum) -> CANCEL_NEWEST
     // from the resolver, but the checker rejects it before it can resolve.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     EXPECT_EQ(resolve_stp_mode(static_cast<StpMode>(7),
                                StpMode::DECREMENT),
               StpMode::CANCEL_NEWEST);
@@ -662,6 +663,7 @@ TEST(PreTrade, StpModeResolution) {
 TEST(PreTrade, StpUnsetResolvesAccountDefaultAndStamps) {
     Fixture f;
     f.accounts.stp_def = StpMode::DECREMENT;
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     f.order.stp_mode = static_cast<StpMode>(kStpModeUnset);
     ASSERT_TRUE(f.checker.check(f.order, f.ctx).pass);
     EXPECT_EQ(f.order.stp_mode, StpMode::DECREMENT);  // stamped
@@ -682,6 +684,7 @@ TEST(PreTrade, StpUnsetResolvesAccountDefaultAndStamps) {
 
 TEST(PreTrade, StpUnknownValueRejected) {
     Fixture f;
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     f.order.stp_mode = static_cast<StpMode>(7);  // outside enum, not sentinel
     expect_reject(f.checker.check(f.order, f.ctx), kCodeInvalidRequest);
 }
@@ -764,11 +767,11 @@ TEST(PreTrade, LatencyP99Under10us) {
     CheckContext c{&f.inst, 0};
     // Warm the table + caches.
     for (int i = 0; i < 100; ++i) {
-        o.account_id = static_cast<uint64_t>(i + 1);
+        o.account_id = static_cast<uint64_t>(i) + 1;
         (void)fast.check(o, c);
     }
     for (int i = 0; i < kIters; ++i) {
-        o.account_id = static_cast<uint64_t>(i + 1);  // fresh bucket per iter
+        o.account_id = static_cast<uint64_t>(i) + 1;  // fresh bucket per iter
         const auto a = std::chrono::steady_clock::now();
         const RiskVerdict v = fast.check(o, c);
         const auto b = std::chrono::steady_clock::now();
@@ -853,4 +856,118 @@ TEST(PreTrade, OtrBreachLegacyShimRejects) {
     EXPECT_EQ(detached.check(o), RiskDecision::REJECT);
     o.account_id = 8;
     EXPECT_EQ(detached.check(o), RiskDecision::ACCEPT);
+}
+
+// --- Phase-11 Task 11.3.4/11.3.8/11.3.12: halt:* key parsing + scope_for ----
+// The refresher feeds Redis KEYS output through suspension_key_into; every
+// scope branch and every malformed-key rejection is a fail-closed contract:
+// a foreign key must never suspend trading, a valid flag must never be
+// dropped.
+
+TEST(SuspensionKeys, EveryScopeParsesToItsSet) {
+    SuspensionFlags::Snapshot snap;
+    EXPECT_TRUE(suspension_key_into("halt:global", &snap));
+    EXPECT_TRUE(snap.global);
+    EXPECT_TRUE(suspension_key_into("halt:account:7", &snap));
+    EXPECT_EQ(snap.accounts.count(7u), 1u);
+    EXPECT_TRUE(suspension_key_into("halt:counterparty:9", &snap));
+    EXPECT_EQ(snap.counterparties.count(9u), 1u);
+    EXPECT_TRUE(suspension_key_into("halt:fix_session:FIX-1", &snap));
+    EXPECT_EQ(snap.fix_sessions.count("FIX-1"), 1u);
+    EXPECT_TRUE(suspension_key_into("halt:instrument:EURUSD", &snap));
+    EXPECT_EQ(snap.instruments.count("EURUSD"), 1u);
+    EXPECT_TRUE(suspension_key_into("halt:instrument_class:FX_MAJOR", &snap));
+    EXPECT_EQ(snap.classes.count("FX_MAJOR"), 1u);
+    EXPECT_TRUE(suspension_key_into("halt:desk:LDN", &snap));
+    EXPECT_EQ(snap.desks.count("LDN"), 1u);
+    EXPECT_TRUE(suspension_key_into("halt:region:EU", &snap));
+    EXPECT_EQ(snap.regions.count("EU"), 1u);
+    EXPECT_TRUE(suspension_key_into("halt:env:prod", &snap));
+    EXPECT_EQ(snap.envs.count("prod"), 1u);
+}
+
+TEST(SuspensionKeys, ForeignAndMalformedKeysNeverSuspend) {
+    SuspensionFlags::Snapshot snap;
+    EXPECT_FALSE(suspension_key_into("", &snap));
+    EXPECT_FALSE(suspension_key_into("halt", &snap));
+    EXPECT_FALSE(suspension_key_into("halt:", &snap));
+    EXPECT_FALSE(suspension_key_into("other:account:7", &snap));
+    EXPECT_FALSE(suspension_key_into("otr:breach:7", &snap));
+    // Numeric scopes reject empty, non-numeric, partial and zero ids.
+    EXPECT_FALSE(suspension_key_into("halt:account:", &snap));
+    EXPECT_FALSE(suspension_key_into("halt:account:abc", &snap));
+    EXPECT_FALSE(suspension_key_into("halt:account:7x", &snap));
+    EXPECT_FALSE(suspension_key_into("halt:account:0", &snap));
+    EXPECT_FALSE(suspension_key_into("halt:counterparty:0", &snap));
+    // LP/RAIL exist in the Go keyspace but are not order-path dimensions.
+    EXPECT_FALSE(suspension_key_into("halt:lp:42", &snap));
+    EXPECT_FALSE(suspension_key_into("halt:rail:SEPA", &snap));
+    // Scope spellings are the Go authority's — a drifted variant is a
+    // foreign key, never a match.
+    EXPECT_FALSE(suspension_key_into("halt:fixsession:FIX-1", &snap));
+    EXPECT_FALSE(suspension_key_into("halt:instrumentclass:X", &snap));
+    // A null sink must not crash — nothing parsed.
+    EXPECT_FALSE(suspension_key_into("halt:global", nullptr));
+    // Nothing leaked into the snapshot.
+    EXPECT_FALSE(snap.global);
+    EXPECT_TRUE(snap.accounts.empty());
+    EXPECT_TRUE(snap.counterparties.empty());
+}
+
+TEST(SuspensionScopeFor, FailsClosedUntilFirstSnapshot) {
+    SuspensionFlags flags;
+    EXPECT_FALSE(flags.ready());
+    EXPECT_STREQ(flags.scope_for(7, "EURUSD", "FX_MAJOR"),
+                 "kill-switch state unverifiable — fail closed");
+    flags.mark_unverifiable();
+    EXPECT_TRUE(flags.ready());  // a poisoned snapshot still counts applied
+    EXPECT_STREQ(flags.scope_for(7, "EURUSD", "FX_MAJOR"),
+                 "kill-switch state unverifiable — fail closed");
+    // The OTR gate reports false while unverifiable — scope_for's
+    // fail-closed verdict is evaluated first by the caller.
+    EXPECT_FALSE(flags.otr_breached(7));
+}
+
+TEST(SuspensionScopeFor, PrecedenceGlobalThenAccountThenInstrument) {
+    SuspensionFlags flags;
+
+    auto snap = std::make_shared<SuspensionFlags::Snapshot>();
+    snap->accounts.insert(7);
+    snap->counterparties.insert(8);
+    snap->instruments.insert("EURUSD");
+    snap->classes.insert("FX_MAJOR");
+    flags.apply(snap);
+    EXPECT_TRUE(flags.ready());
+    EXPECT_STREQ(flags.scope_for(7, nullptr, nullptr), "ACCOUNT kill-switch active");
+    EXPECT_STREQ(flags.scope_for(8, nullptr, nullptr), "COUNTERPARTY kill-switch active");
+    EXPECT_STREQ(flags.scope_for(1, "EURUSD", nullptr), "INSTRUMENT kill-switch active");
+    EXPECT_STREQ(flags.scope_for(1, "GBPUSD", "FX_MAJOR"), "INSTRUMENT_CLASS kill-switch active");
+    // Clean dims -> trading open.
+    EXPECT_EQ(flags.scope_for(1, "GBPUSD", "FX_MINOR"), nullptr);
+
+    // Global outranks every scoped flag.
+    auto g = std::make_shared<SuspensionFlags::Snapshot>(*snap);
+    g->global = true;
+    flags.apply(g);
+    EXPECT_STREQ(flags.scope_for(7, "EURUSD", "FX_MAJOR"), "GLOBAL kill-switch active");
+
+    // account_id=0 skips the id axes entirely (still hits instrument).
+    EXPECT_STREQ(flags.scope_for(0, nullptr, nullptr), "GLOBAL kill-switch active");
+}
+
+TEST(SuspensionScopeFor, AccountZeroSkipsIdAxesAndEmptyDimsSkip) {
+    SuspensionFlags flags;
+    auto snap = std::make_shared<SuspensionFlags::Snapshot>();
+    snap->accounts.insert(0);  // never matches — 0 is skipped upstream
+    snap->instruments.insert("EURUSD");
+    flags.apply(snap);
+    // id 0 must not trip the ACCOUNT axis even if a parser bug landed it.
+    EXPECT_EQ(flags.scope_for(0, nullptr, nullptr), nullptr);
+    // Empty symbol/class strings are skipped dims, not matches.
+    EXPECT_EQ(flags.scope_for(1, "", ""), nullptr);
+    EXPECT_STREQ(flags.scope_for(1, "EURUSD", ""), "INSTRUMENT kill-switch active");
+    // account_id=0 on the OTR axis always reports clear.
+    snap->otr_breached.insert(0);
+    flags.apply(snap);
+    EXPECT_FALSE(flags.otr_breached(0));
 }

@@ -29,7 +29,7 @@ enum class InstrumentType : uint8_t { SPOT, FORWARD, SWAP, NDF, OPTION };
 
 // Wire/flag name for an instrument class — identical spelling to the
 // Go `instruments.instrument_type` values the kill-switch lattice keys
-// on (`halt:instrumentclass:{TYPE}`, Task 11.3.8).
+// on (`halt:instrument_class:{TYPE}`, Task 11.3.8).
 [[nodiscard]] constexpr const char* instrument_type_name(
     InstrumentType t) noexcept {
     switch (t) {

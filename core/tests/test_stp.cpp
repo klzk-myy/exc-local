@@ -746,3 +746,18 @@ TEST(StpDefault, StampedModeFlowsToWal) {
               static_cast<uint32_t>(StpMode::CANCEL_BOTH));
     std::filesystem::remove_all(cap.dir);
 }
+
+// ---------------------------------------------------------------------------
+// Task 2.3.2 — SelfTradeGuard cold-path diagnostic names (StpAction -> WAL /
+// log spelling). Hot-path verdicts are covered by the suites above.
+// ---------------------------------------------------------------------------
+
+TEST(StpActionNames, EveryActionSpelling) {
+    EXPECT_STREQ(SelfTradeGuard::action_name(StpAction::PROCEED), "PROCEED");
+    EXPECT_STREQ(SelfTradeGuard::action_name(StpAction::CANCEL_TAKER), "CANCEL_TAKER");
+    EXPECT_STREQ(SelfTradeGuard::action_name(StpAction::CANCEL_MAKER), "CANCEL_MAKER");
+    EXPECT_STREQ(SelfTradeGuard::action_name(StpAction::CANCEL_BOTH), "CANCEL_BOTH");
+    EXPECT_STREQ(SelfTradeGuard::action_name(StpAction::DECREMENT), "DECREMENT");
+    EXPECT_STREQ(SelfTradeGuard::action_name(StpAction::TRANSFER), "TRANSFER");
+    EXPECT_STREQ(SelfTradeGuard::action_name(static_cast<StpAction>(0xEE)), "?");
+}

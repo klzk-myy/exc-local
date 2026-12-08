@@ -64,6 +64,14 @@ bool IpcPublisher::publish_order_cancel(uint64_t order_id,
     return emit(ev);
 }
 
+bool IpcPublisher::publish_order_ack(uint64_t order_id, uint64_t account_id, uint64_t wal_seq,
+                                     uint64_t ts_ns) noexcept {
+    namespace w = exc::wire;
+    const auto ack = w::CreateOrderAck(builder_, order_id, account_id, wal_seq);
+    const auto ev = w::CreateEvent(builder_, pub_seq_, ts_ns, w::EventType_OrderAck, ack.Union());
+    return emit(ev);
+}
+
 bool IpcPublisher::publish_book_snapshot(const OrderBook& book,
                                          uint32_t instrument_id,
                                          uint64_t ts_ns) noexcept {
@@ -156,6 +164,10 @@ bool IpcPublisher::publish_trade(uint64_t, uint64_t, uint64_t, int64_t,
 }
 bool IpcPublisher::publish_order_cancel(uint64_t, uint64_t,
                                         uint64_t, uint8_t) noexcept {
+    ++drops_;
+    return false;
+}
+bool IpcPublisher::publish_order_ack(uint64_t, uint64_t, uint64_t, uint64_t) noexcept {
     ++drops_;
     return false;
 }

@@ -263,3 +263,25 @@ TEST(ClockSyncGuard, KernelProbeRuns) {
     EXPECT_TRUE(r == ClockSyncResult::Ok || r == ClockSyncResult::Unsynchronized ||
                 r == ClockSyncResult::DriftExceeded);
 }
+
+TEST(ClockSyncGuard, ResultNameSpellings) {
+    EXPECT_STREQ(clock_sync_result_name(ClockSyncResult::Ok), "Ok");
+    EXPECT_STREQ(clock_sync_result_name(ClockSyncResult::Unsynchronized), "Unsynchronized");
+    EXPECT_STREQ(clock_sync_result_name(ClockSyncResult::DriftExceeded), "DriftExceeded");
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    EXPECT_STREQ(clock_sync_result_name(static_cast<ClockSyncResult>(0xEE)), "?");
+}
+
+TEST(ClockSyncGuard, KernelBackedOverloadsRun) {
+    // The no-arg overloads delegate to ntp_adjtime — on any Linux host they
+    // must return a definite verdict (never throw, never crash).
+    const ClockSyncResult r = check_clock_sync();
+    EXPECT_TRUE(r == ClockSyncResult::Ok || r == ClockSyncResult::Unsynchronized ||
+                r == ClockSyncResult::DriftExceeded);
+    EXPECT_EQ(clock_sync_healthy(), r == ClockSyncResult::Ok);
+    if (r == ClockSyncResult::Ok) {
+        EXPECT_NO_THROW(require_clock_sync());
+    } else {
+        EXPECT_THROW(require_clock_sync(), TimeSyncLossHalt);
+    }
+}

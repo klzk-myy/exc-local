@@ -620,6 +620,8 @@ TEST(OrderBookAlloc, AddCancelModifyFillAllocateZeroHeap) {
             case 3:
                 r = book.cancel_order(next_id - 2);
                 break;
+            default:  // i % 4 covers 0..3 — unreachable
+                break;
         }
         results[i] = r;
         ++ts;
@@ -787,3 +789,56 @@ TEST(OrderBookFuzz, NeverCrossedAndQtyConserved) {
     ASSERT_GT(book.book_seq(), 0u);
 }
 
+// ---------------------------------------------------------------------------
+// Task 2.3.1 — cold-path enum name lookups (src/book/Order.cpp). Every enum
+// spelling is a wire/log contract: WAL records and the L3 feed render these
+// verbatim, so each value is pinned here.
+// ---------------------------------------------------------------------------
+
+TEST(OrderNames, SideNames) {
+    EXPECT_STREQ(side_name(Side::BUY), "BUY");
+    EXPECT_STREQ(side_name(Side::SELL), "SELL");
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    EXPECT_STREQ(side_name(static_cast<Side>(0xEE)), "?");
+}
+
+TEST(OrderNames, OrderTypeNames) {
+    EXPECT_STREQ(order_type_name(OrderType::LIMIT), "LIMIT");
+    EXPECT_STREQ(order_type_name(OrderType::MARKET), "MARKET");
+    EXPECT_STREQ(order_type_name(OrderType::STOP), "STOP");
+    EXPECT_STREQ(order_type_name(OrderType::STOP_LIMIT), "STOP_LIMIT");
+    EXPECT_STREQ(order_type_name(OrderType::ICEBERG), "ICEBERG");
+    EXPECT_STREQ(order_type_name(OrderType::TWAP), "TWAP");
+    EXPECT_STREQ(order_type_name(OrderType::VWAP), "VWAP");
+    EXPECT_STREQ(order_type_name(OrderType::TRAILING_STOP), "TRAILING_STOP");
+    EXPECT_STREQ(order_type_name(OrderType::BRACKET), "BRACKET");
+    EXPECT_STREQ(order_type_name(OrderType::OCO), "OCO");
+    EXPECT_STREQ(order_type_name(OrderType::SPREAD), "SPREAD");
+    EXPECT_STREQ(order_type_name(OrderType::SCALE), "SCALE");
+    EXPECT_STREQ(order_type_name(OrderType::PEG), "PEG");
+    EXPECT_STREQ(order_type_name(OrderType::FIXING), "FIXING");
+    EXPECT_STREQ(order_type_name(OrderType::MOO), "MOO");
+    EXPECT_STREQ(order_type_name(OrderType::MOC), "MOC");
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    EXPECT_STREQ(order_type_name(static_cast<OrderType>(0xEE)), "?");
+}
+
+TEST(OrderNames, TimeInForceNames) {
+    EXPECT_STREQ(tif_name(TimeInForce::GTC), "GTC");
+    EXPECT_STREQ(tif_name(TimeInForce::IOC), "IOC");
+    EXPECT_STREQ(tif_name(TimeInForce::FOK), "FOK");
+    EXPECT_STREQ(tif_name(TimeInForce::GTD), "GTD");
+    EXPECT_STREQ(tif_name(TimeInForce::DAY), "DAY");
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    EXPECT_STREQ(tif_name(static_cast<TimeInForce>(0xEE)), "?");
+}
+
+TEST(OrderNames, StpModeNames) {
+    EXPECT_STREQ(stp_mode_name(StpMode::CANCEL_NEWEST), "CANCEL_NEWEST");
+    EXPECT_STREQ(stp_mode_name(StpMode::CANCEL_OLDEST), "CANCEL_OLDEST");
+    EXPECT_STREQ(stp_mode_name(StpMode::CANCEL_BOTH), "CANCEL_BOTH");
+    EXPECT_STREQ(stp_mode_name(StpMode::DECREMENT), "DECREMENT");
+    EXPECT_STREQ(stp_mode_name(StpMode::NONE), "NONE");
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    EXPECT_STREQ(stp_mode_name(static_cast<StpMode>(0xEE)), "?");
+}

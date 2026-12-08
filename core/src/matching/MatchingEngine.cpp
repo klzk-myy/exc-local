@@ -48,7 +48,7 @@ namespace {
     if (distance <= 0) return 0;
     switch (unit) {
     case kTrailUnitPips:
-        return pips_to_ticks(static_cast<uint64_t>(distance), inst);
+        return pips_to_ticks(distance, inst);
     case kTrailUnitPercentage: {
         const safe_math::int128_t w =
             safe_math::mul_wide_i64(ref_ticks, distance) / 10'000;
@@ -1101,13 +1101,10 @@ bool MatchingEngine::apply_stp(Order& taker, uint32_t taker_group,
             if (new_node_qty <= maker->filled_qty_units) {
                 // Slice fully consumed by the decrement -> cancel it.
                 stp_wseq = journal_seq();
-                if (wal_ != nullptr &&
-                    wal_->write_order_cancel(maker_id, maker_acct,
-                                             kWalCancelReasonStp, now_ns_) !=
-                        WalStatus::Ok) {
-                    wal_fault_ = true;
-                    applied = false;
-                } else if (book_.cancel_order(maker_id) != BookError::OK) {
+                if ((wal_ != nullptr &&
+                     wal_->write_order_cancel(maker_id, maker_acct, kWalCancelReasonStp, now_ns_) !=
+                         WalStatus::Ok) ||
+                    book_.cancel_order(maker_id) != BookError::OK) {
                     wal_fault_ = true;
                     applied = false;
                 } else {
@@ -1121,15 +1118,11 @@ bool MatchingEngine::apply_stp(Order& taker, uint32_t taker_group,
             } else if (node_take > 0) {
                 // qty-down at the same price preserves queue priority.
                 stp_wseq = journal_seq();
-                if (wal_ != nullptr &&
-                    wal_->write_order_modify(maker_id, maker_price,
-                                             new_node_qty, 0, now_ns_) !=
-                        WalStatus::Ok) {
-                    wal_fault_ = true;
-                    applied = false;
-                } else if (book_.modify_order(maker_id, maker_price,
-                                              new_node_qty, maker_ts,
-                                              maker_seq) != BookError::OK) {
+                if ((wal_ != nullptr &&
+                     wal_->write_order_modify(maker_id, maker_price, new_node_qty, 0, now_ns_) !=
+                         WalStatus::Ok) ||
+                    book_.modify_order(maker_id, maker_price, new_node_qty, maker_ts, maker_seq) !=
+                        BookError::OK) {
                     wal_fault_ = true;
                     applied = false;
                 } else {
@@ -2332,17 +2325,15 @@ void MatchingEngine::on_order_received(Order* order,
     }
     // Phase-16 cross-field admission checks (fail closed, pre-WAL).
     if (invalid == nullptr) {
-        if (aux.trigger_source > kTriggerSourceIndex) {
+        if (aux.trigger_source > kTriggerSourceIndex ||
+            ((order->flags & kOrderFlagGslo) != 0 &&
+             // GSLO is a conditional flag
+             order->type != OrderType::STOP && order->type != OrderType::STOP_LIMIT &&
+             order->type != OrderType::TRAILING_STOP) ||
+            ((order->flags & kOrderFlagHidden) != 0 &&
+             // hidden = resting order only
+             order->type != OrderType::LIMIT && order->type != OrderType::ICEBERG)) {
             invalid = kRejectOrderInvalid;
-        } else if ((order->flags & kOrderFlagGslo) != 0 &&
-                   order->type != OrderType::STOP &&
-                   order->type != OrderType::STOP_LIMIT &&
-                   order->type != OrderType::TRAILING_STOP) {
-            invalid = kRejectOrderInvalid;  // GSLO is a conditional flag
-        } else if ((order->flags & kOrderFlagHidden) != 0 &&
-                   order->type != OrderType::LIMIT &&
-                   order->type != OrderType::ICEBERG) {
-            invalid = kRejectOrderInvalid;  // hidden = resting order only
         }
     }
     if (invalid == nullptr &&
@@ -2579,6 +2570,15 @@ void MatchingEngine::on_order_received(Order* order,
                                ? aux.stop_price_ticks : 0,
                order->qty_units, /*delta*/ order->qty_units, 0,
                kL3RoleNone, l3_flags_of(*order), 0, wseq);
+    // Submit-ack gate (spec §27): the gateway holds PENDING until this
+    // frame lands — emitted only past every admission gate AND the
+    // durable ORDER_NEW row, so its absence after a bounded wait is
+    // fail-closed proof the order never reached a book. Rejects never
+    // reach here (they return earlier with an OrderCancel echo), so an
+    // ack can never mask a rejection.
+    if (publisher_ != nullptr) {
+        (void)publisher_->publish_order_ack(order->id, order->account_id, wseq, now_ns_);
+    }
 
     // --- CALL accumulation (Task 15.3.6) -------------------------------------
     // Acceptance is journaled; instead of the continuous dispatch the

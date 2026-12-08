@@ -7,8 +7,8 @@
 // is the authority: mutations land in `trading_suspensions`
 // (PostgreSQL) + `admin_audit_log`, then raise Redis `halt:*` flags —
 // `halt:global`, `halt:account:{id}`, `halt:counterparty:{id}`,
-// `halt:instrument:{SYMBOL}`, `halt:instrumentclass:{CLASS}`,
-// `halt:fixsession:{id}`, `halt:lp:{id}`, `halt:rail:{RAIL}`,
+// `halt:instrument:{SYMBOL}`, `halt:instrument_class:{CLASS}`,
+// `halt:fix_session:{id}`, `halt:lp:{id}`, `halt:rail:{RAIL}`,
 // `halt:desk:{id}`, `halt:region:{R}`, `halt:env:{E}`.
 //
 // Phase-13 Task 13.3.6 extends the same refreshed snapshot with the
@@ -55,9 +55,9 @@ public:
         bool global = false;
         std::unordered_set<uint64_t> accounts;       // halt:account:{id}
         std::unordered_set<uint64_t> counterparties; // halt:counterparty:{id}
-        std::unordered_set<std::string> fix_sessions;  // halt:fixsession:{id}
+        std::unordered_set<std::string> fix_sessions;  // halt:fix_session:{id}
         std::unordered_set<std::string> instruments;   // halt:instrument:{SYM}
-        std::unordered_set<std::string> classes;       // halt:instrumentclass:{T}
+        std::unordered_set<std::string> classes;       // halt:instrument_class:{T}
         std::unordered_set<std::string> desks;         // halt:desk:{id}
         std::unordered_set<std::string> regions;       // halt:region:{R}
         std::unordered_set<std::string> envs;          // halt:env:{E}

@@ -2,22 +2,25 @@
 // AeronChannel (driver-gated), FlatBuffers wire schema.
 
 #include <gtest/gtest.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <sys/wait.h>
 #include <thread>
-#include <unistd.h>
 #include <vector>
 
 #include "exchange_generated.h"
 #include "ipc/AeronChannel.hpp"
+#include "ipc/AeronDriverConfig.hpp"
 #include "ipc/SharedMemChannel.hpp"
 #include "ipc/ShmRing.hpp"
 
@@ -300,6 +303,50 @@ TEST(ShmRing, RejectsBadGeometry) {
     unlink_ring("exch_bad_stride");
 }
 
+// Ready fence: a consumer restarting after downtime must not dispatch
+// slots enqueued while it was absent (their senders' confirm windows
+// already lapsed — booking them would diverge engine vs read model).
+TEST(ShmRing, DiscardPendingFencesPreReadyBacklog) {
+    const std::string name = uniq_base("shmfence") + "_ring";
+    unlink_ring(name);
+    {
+        exch::ShmRing prod(name, exch::ShmRing::Role::Producer, true);
+        ASSERT_TRUE(prod.is_open());
+
+        // First consumer epoch attaches, never drains, dies.
+        {
+            exch::ShmRing cons(name, exch::ShmRing::Role::Consumer, false);
+            ASSERT_TRUE(cons.is_open());
+        }
+        for (uint64_t i = 0; i < 3; i++) {
+            const auto msg = make_order_new_event(i, 7000 + i);
+            ASSERT_TRUE(prod.try_write(msg.data(), static_cast<uint32_t>(msg.size())));
+        }
+
+        // Second epoch: backlog present at attach, fence drops it.
+        exch::ShmRing cons(name, exch::ShmRing::Role::Consumer, false);
+        ASSERT_TRUE(cons.is_open());
+        EXPECT_EQ(cons.occupancy(), 3u);
+        EXPECT_EQ(cons.discard_pending(), 3u);
+        EXPECT_EQ(cons.occupancy(), 0u);
+        uint32_t len = 0;
+        EXPECT_EQ(cons.peek(&len), nullptr);
+
+        // Post-fence writes pass through normally.
+        const auto live = make_order_new_event(9, 9001);
+        ASSERT_TRUE(prod.try_write(live.data(), static_cast<uint32_t>(live.size())));
+        const uint8_t* p = cons.peek(&len);
+        ASSERT_NE(p, nullptr);
+        EXPECT_TRUE(check_order_new(p, len, 9));
+        cons.consume();
+
+        // Fence on a drained ring / wrong role is a no-op.
+        EXPECT_EQ(cons.discard_pending(), 0u);
+        EXPECT_EQ(prod.discard_pending(), 0u);
+    }
+    unlink_ring(name);
+}
+
 // -- SharedMemChannel --------------------------------------------------------
 
 TEST(SharedMemChannel, RoundTripBothDirections) {
@@ -447,3 +494,320 @@ TEST(AeronChannel, LoopbackEcho) {
 }
 
 }  // namespace
+
+// ---------------------------------------------------------------------------
+// Task 1.3.10 — AeronDriverConfig: profile validation, property/argv
+// rendering, dir resolution and launcher fail-closed paths. All coverage is
+// driver-free — launch_aeronmd is exercised only through its no-driver
+// branches (bad config, empty path, live CnC, dead child, CnC timeout).
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// Property lookup over the ordered pair list (returns "" when absent).
+std::string prop(const std::vector<std::pair<std::string, std::string>>& ps,
+                 const std::string& key) {
+    for (const auto& [k, v] : ps)
+        if (k == key) return v;
+    return {};
+}
+
+std::string mk_tmp_dir(const char* tag) {
+    const std::string dir = "/tmp/" + uniq_base(tag);
+    EXPECT_EQ(::mkdir(dir.c_str(), 0700), 0) << dir;
+    return dir;
+}
+
+void write_file(const std::string& path, const char* body) {
+    FILE* f = std::fopen(path.c_str(), "wb");
+    ASSERT_NE(f, nullptr) << path;
+    if (body != nullptr) std::fputs(body, f);
+    std::fclose(f);
+}
+
+}  // namespace
+
+TEST(AeronDriverConfig, EnumNames) {
+    using exch::to_string;
+    EXPECT_EQ(to_string(exch::AeronThreadingMode::Invoker), "INVOKER");
+    EXPECT_EQ(to_string(exch::AeronThreadingMode::Shared), "SHARED");
+    EXPECT_EQ(to_string(exch::AeronThreadingMode::SharedNetwork), "SHARED_NETWORK");
+    EXPECT_EQ(to_string(exch::AeronThreadingMode::Dedicated), "DEDICATED");
+    // Unknown values collapse to the spec-default spellings (fail closed).
+    EXPECT_EQ(to_string(static_cast<exch::AeronThreadingMode>(0xEE)), "DEDICATED");
+
+    EXPECT_EQ(to_string(exch::AeronIdleStrategy::Backoff), "backoff");
+    EXPECT_EQ(to_string(exch::AeronIdleStrategy::BusySpin), "spin");
+    EXPECT_EQ(to_string(exch::AeronIdleStrategy::Yield), "yield");
+    EXPECT_EQ(to_string(exch::AeronIdleStrategy::NoOp), "noop");
+    EXPECT_EQ(to_string(exch::AeronIdleStrategy::Sleeping), "sleeping");
+    EXPECT_EQ(to_string(static_cast<exch::AeronIdleStrategy>(0xEE)), "backoff");
+}
+
+TEST(AeronDriverConfig, UdpUriBuilders) {
+    // Bare endpoint only.
+    EXPECT_EQ(exch::make_udp_endpoint_uri("host:40456"), "aeron:udp?endpoint=host:40456");
+    // Every optional segment, in contract order.
+    EXPECT_EQ(exch::make_udp_endpoint_uri("host:40456", "eth0", 4, false),
+              "aeron:udp?endpoint=host:40456|interface=eth0|ttl=4"
+              "|reliable=false");
+    // Interface without ttl, reliable default.
+    EXPECT_EQ(exch::make_udp_endpoint_uri("host:40456", "eth0"),
+              "aeron:udp?endpoint=host:40456|interface=eth0");
+    // Multicast: group as endpoint, local NIC as interface; empty iface
+    // omits the segment.
+    EXPECT_EQ(exch::make_udp_multicast_uri("239.0.0.1:40456", "10.0.0.5"),
+              "aeron:udp?endpoint=239.0.0.1:40456|interface=10.0.0.5");
+    EXPECT_EQ(exch::make_udp_multicast_uri("239.0.0.1:40456", ""),
+              "aeron:udp?endpoint=239.0.0.1:40456");
+}
+
+TEST(AeronDriverConfig, LowLatencyProfileMatchesSpec) {
+    const auto cfg = exch::AeronDriverConfig::low_latency();
+    std::string err;
+    EXPECT_TRUE(cfg.validate(err)) << err;
+    // spec §2.3 values — pinned so a silent regression fails here.
+    EXPECT_EQ(cfg.threading_mode, exch::AeronThreadingMode::Dedicated);
+    EXPECT_EQ(cfg.term_buffer_length, uint64_t{134'217'728});
+    EXPECT_EQ(cfg.ipc_term_buffer_length, uint64_t{134'217'728});
+    EXPECT_EQ(cfg.mtu_length, uint32_t{1408});
+    EXPECT_EQ(cfg.ipc_mtu_length, uint32_t{1408});
+    EXPECT_EQ(cfg.socket_so_rcvbuf, uint64_t{16'777'216});
+    EXPECT_EQ(cfg.socket_so_sndbuf, uint64_t{16'777'216});
+    EXPECT_EQ(cfg.sender_idle, exch::AeronIdleStrategy::BusySpin);
+    EXPECT_EQ(cfg.receiver_idle, exch::AeronIdleStrategy::BusySpin);
+    EXPECT_EQ(cfg.conductor_idle, exch::AeronIdleStrategy::Backoff);
+}
+
+TEST(AeronDriverConfig, ValidateRejectsEachInvariant) {
+    const auto good = exch::AeronDriverConfig::low_latency();
+    std::string err;
+    ASSERT_TRUE(good.validate(err));
+
+    auto bad = good;
+    bad.term_buffer_length = 100'000;  // not a power of two
+    EXPECT_FALSE(bad.validate(err));
+    EXPECT_NE(err.find("term_buffer_length"), std::string::npos);
+    bad = good;
+    bad.term_buffer_length = std::uint64_t{32} * 1024;  // below the 64KiB floor
+    EXPECT_FALSE(bad.validate(err));
+    bad = good;
+    bad.term_buffer_length = 2ULL << 30;  // 2GiB > 1GiB ceiling
+    EXPECT_FALSE(bad.validate(err));
+    bad = good;
+    bad.ipc_term_buffer_length = 0;  // zero is not power-of-2
+    EXPECT_FALSE(bad.validate(err));
+    EXPECT_NE(err.find("ipc_term_buffer_length"), std::string::npos);
+
+    bad = good;
+    bad.mtu_length = 1407;  // not 32B-aligned
+    EXPECT_FALSE(bad.validate(err));
+    EXPECT_NE(err.find("mtu_length"), std::string::npos);
+    bad = good;
+    bad.mtu_length = 32;  // must exceed the frame header
+    EXPECT_FALSE(bad.validate(err));
+    bad = good;
+    bad.mtu_length = 65'504 + 32;  // over the UDP payload ceiling
+    EXPECT_FALSE(bad.validate(err));
+    bad = good;
+    bad.ipc_mtu_length = 1409;  // ipc channel checked independently
+    EXPECT_FALSE(bad.validate(err));
+    EXPECT_NE(err.find("ipc_mtu_length"), std::string::npos);
+
+    bad = good;
+    bad.socket_so_rcvbuf = 0;
+    EXPECT_FALSE(bad.validate(err));
+    EXPECT_NE(err.find("rcvbuf"), std::string::npos);
+    bad = good;
+    bad.socket_so_sndbuf = 0;
+    EXPECT_FALSE(bad.validate(err));
+    EXPECT_NE(err.find("sndbuf"), std::string::npos);
+
+    bad = good;
+    bad.conductor_cpu_affinity = -2;
+    EXPECT_FALSE(bad.validate(err));
+    EXPECT_NE(err.find("conductor"), std::string::npos);
+    bad = good;
+    bad.sender_cpu_affinity = -2;
+    EXPECT_FALSE(bad.validate(err));
+    EXPECT_NE(err.find("sender"), std::string::npos);
+    bad = good;
+    bad.receiver_cpu_affinity = -2;
+    EXPECT_FALSE(bad.validate(err));
+    EXPECT_NE(err.find("receiver"), std::string::npos);
+    bad = good;
+    bad.conductor_cpu_affinity = 1 << 20;  // beyond online cpus
+    EXPECT_FALSE(bad.validate(err));
+    EXPECT_NE(err.find("conductor"), std::string::npos);
+
+    bad = good;
+    bad.aeron_dir.assign(2000, 'x');  // over the driver path buffer bound
+    EXPECT_FALSE(bad.validate(err));
+    EXPECT_NE(err.find("aeron_dir"), std::string::npos);
+}
+
+TEST(AeronDriverConfig, PropertiesRenderOrderedPairs) {
+    auto cfg = exch::AeronDriverConfig::low_latency();
+    cfg.aeron_dir = "/dev/shm/aeron-test";
+    cfg.conductor_cpu_affinity = 1;
+    cfg.socket_multicast_ttl = 4;
+    cfg.client_liveness_timeout_ns = 5'000'000'000;
+    cfg.publication_linger_ns = 60'000'000'000;
+    cfg.properties_file = "/etc/aeron/extra.properties";
+
+    const auto props = cfg.to_properties();
+    EXPECT_EQ(prop(props, "aeron.dir"), "/dev/shm/aeron-test");
+    EXPECT_EQ(prop(props, "aeron.threading.mode"), "DEDICATED");
+    EXPECT_EQ(prop(props, "aeron.term.buffer.length"), "134217728");
+    EXPECT_EQ(prop(props, "aeron.ipc.term.buffer.length"), "134217728");
+    EXPECT_EQ(prop(props, "aeron.term.buffer.sparse.file"), "true");
+    EXPECT_EQ(prop(props, "aeron.mtu.length"), "1408");
+    EXPECT_EQ(prop(props, "aeron.ipc.mtu.length"), "1408");
+    EXPECT_EQ(prop(props, "aeron.socket.so.rcvbuf"), "16777216");
+    EXPECT_EQ(prop(props, "aeron.socket.so.sndbuf"), "16777216");
+    EXPECT_EQ(prop(props, "aeron.conductor.cpu.affinity"), "1");
+    // Unbound affinities are omitted entirely.
+    EXPECT_EQ(prop(props, "aeron.sender.cpu.affinity"), "");
+    EXPECT_EQ(prop(props, "aeron.receiver.cpu.affinity"), "");
+    EXPECT_EQ(prop(props, "aeron.conductor.idle.strategy"), "backoff");
+    EXPECT_EQ(prop(props, "aeron.sender.idle.strategy"), "spin");
+    EXPECT_EQ(prop(props, "aeron.receiver.idle.strategy"), "spin");
+    EXPECT_EQ(prop(props, "aeron.perform.storage.checks"), "true");
+    EXPECT_EQ(prop(props, "aeron.dir.warn.if.exists"), "true");
+    EXPECT_EQ(prop(props, "aeron.dir.delete.on.start"), "false");
+    EXPECT_EQ(prop(props, "aeron.dir.delete.on.shutdown"), "false");
+    EXPECT_EQ(prop(props, "aeron.print.configuration"), "true");
+    EXPECT_EQ(prop(props, "aeron.file.page.size"), "4096");
+    EXPECT_EQ(prop(props, "aeron.socket.multicast.ttl"), "4");
+    EXPECT_EQ(prop(props, "aeron.client.liveness.timeout"), "5000000000");
+    EXPECT_EQ(prop(props, "aeron.publication.linger.timeout"), "60000000000");
+
+    const std::string text = cfg.to_properties_text();
+    EXPECT_NE(text.find("aeron.dir=/dev/shm/aeron-test\n"), std::string::npos);
+    EXPECT_NE(text.find("aeron.threading.mode=DEDICATED\n"), std::string::npos);
+
+    // argv: every property becomes -Dk=v; properties_file is the trailing
+    // positional (aeronmd loads it last, so file values win).
+    const auto argv = cfg.to_aeronmd_argv();
+    ASSERT_EQ(argv.size(), props.size() + 1);
+    for (size_t i = 0; i + 1 < argv.size(); ++i) {
+        EXPECT_EQ(argv[i].rfind("-D", 0), size_t{0}) << argv[i];
+        EXPECT_NE(argv[i].find('='), std::string::npos);
+    }
+    EXPECT_EQ(argv.back(), "/etc/aeron/extra.properties");
+}
+
+TEST(AeronDriverConfig, DefaultsOmitOptionalProperties) {
+    const auto props = exch::AeronDriverConfig::low_latency().to_properties();
+    EXPECT_EQ(prop(props, "aeron.dir"), "");
+    EXPECT_EQ(prop(props, "aeron.conductor.cpu.affinity"), "");
+    EXPECT_EQ(prop(props, "aeron.sender.cpu.affinity"), "");
+    EXPECT_EQ(prop(props, "aeron.receiver.cpu.affinity"), "");
+    EXPECT_EQ(prop(props, "aeron.socket.multicast.ttl"), "");
+    EXPECT_EQ(prop(props, "aeron.client.liveness.timeout"), "");
+    EXPECT_EQ(prop(props, "aeron.publication.linger.timeout"), "");
+    // file_page_size defaults to 4096 -> rendered.
+    EXPECT_EQ(prop(props, "aeron.file.page.size"), "4096");
+
+    auto cfg = exch::AeronDriverConfig::low_latency();
+    cfg.file_page_size = 0;  // explicit omit
+    EXPECT_EQ(prop(cfg.to_properties(), "aeron.file.page.size"), "");
+    // No properties_file -> argv is pure -D flags.
+    for (const auto& a : cfg.to_aeronmd_argv()) EXPECT_EQ(a.rfind("-D", 0), size_t{0});
+}
+
+TEST(AeronDriverConfig, ResolveDirFallsThroughEnvToDefault) {
+    EXPECT_EQ(exch::resolve_aeron_dir("/configured/dir"), "/configured/dir");
+
+    const char* old = ::getenv("AERON_DIR");
+    const std::string saved = old != nullptr ? old : "";
+    ::setenv("AERON_DIR", "/env/aeron", 1);
+    EXPECT_EQ(exch::resolve_aeron_dir(""), "/env/aeron");
+    ::unsetenv("AERON_DIR");
+    const std::string def = exch::resolve_aeron_dir("");
+    EXPECT_EQ(def.rfind("/dev/shm/aeron-", 0), size_t{0});
+    EXPECT_GT(def.size(), std::string("/dev/shm/aeron-").size());
+    if (old != nullptr) ::setenv("AERON_DIR", saved.c_str(), 1);
+}
+
+TEST(AeronDriverConfig, CncReadyRequiresNonEmptyFile) {
+    EXPECT_FALSE(exch::aeron_cnc_ready(""));
+    EXPECT_FALSE(exch::aeron_cnc_ready("/nonexistent-dir-xyz"));
+
+    const std::string dir = mk_tmp_dir("aeron_cnc");
+    EXPECT_FALSE(exch::aeron_cnc_ready(dir));  // no cnc.dat yet
+    write_file(dir + "/cnc.dat", nullptr);     // zero-length is not ready
+    EXPECT_FALSE(exch::aeron_cnc_ready(dir));
+    write_file(dir + "/cnc.dat", "c");
+    EXPECT_TRUE(exch::aeron_cnc_ready(dir));
+    std::filesystem::remove_all(dir);
+}
+
+TEST(AeronDriverConfig, ProcessLivenessAndStop) {
+    EXPECT_FALSE(exch::aeron_process_alive(0));
+    EXPECT_FALSE(exch::aeron_process_alive(-1));
+    EXPECT_TRUE(exch::aeron_process_alive(::getpid()));
+
+    EXPECT_EQ(exch::request_aeronmd_stop(0, SIGINT), -1);
+    EXPECT_EQ(exch::request_aeronmd_stop(-5, SIGINT), -1);
+    // sig=0 is a pure liveness probe — nothing is delivered.
+    EXPECT_EQ(exch::request_aeronmd_stop(::getpid(), 0), 0);
+}
+
+TEST(AeronDriverConfig, LauncherFailsClosedBeforeFork) {
+    // Invalid config never reaches fork.
+    auto cfg = exch::AeronDriverConfig::low_latency();
+    cfg.mtu_length = 33;
+    auto res = exch::launch_aeronmd(cfg, "/bin/true", 100);
+    EXPECT_EQ(res.status, exch::AeronDriverLaunchStatus::ValidateFailed);
+    EXPECT_NE(res.detail.find("invalid"), std::string::npos);
+    EXPECT_EQ(res.pid, -1);
+
+    // Empty binary path fails before fork.
+    cfg = exch::AeronDriverConfig::low_latency();
+    res = exch::launch_aeronmd(cfg, "", 100);
+    EXPECT_EQ(res.status, exch::AeronDriverLaunchStatus::ExecFailed);
+    EXPECT_EQ(res.pid, -1);
+
+    // Live cnc.dat + dir_delete_on_start=false -> AlreadyRunning, no fork.
+    cfg.aeron_dir = mk_tmp_dir("aeron_live");
+    write_file(cfg.aeron_dir + "/cnc.dat", "x");
+    res = exch::launch_aeronmd(cfg, "/bin/true", 100);
+    EXPECT_EQ(res.status, exch::AeronDriverLaunchStatus::AlreadyRunning);
+    EXPECT_NE(res.detail.find("cnc.dat"), std::string::npos);
+    std::filesystem::remove_all(cfg.aeron_dir);
+
+    // Same live dir + dir_delete_on_start -> the CnC gate is bypassed and
+    // launch proceeds (child still dies on the bogus binary below).
+    cfg.aeron_dir = mk_tmp_dir("aeron_force");
+    write_file(cfg.aeron_dir + "/cnc.dat", "x");
+    cfg.dir_delete_on_start = true;
+    res = exch::launch_aeronmd(cfg, "/no/such/aeronmd-binary", 2'000);
+    EXPECT_EQ(res.status, exch::AeronDriverLaunchStatus::ExecFailed);
+    EXPECT_EQ(res.pid, -1);
+    std::filesystem::remove_all(cfg.aeron_dir);
+}
+
+TEST(AeronDriverConfig, LauncherDeadChildAndCncTimeout) {
+    auto cfg = exch::AeronDriverConfig::low_latency();
+    cfg.aeron_dir = mk_tmp_dir("aeron_die");
+
+    // Child execs then exits before writing cnc.dat -> ExecFailed, reaped.
+    auto res = exch::launch_aeronmd(cfg, "/bin/true", 5'000);
+    EXPECT_EQ(res.status, exch::AeronDriverLaunchStatus::ExecFailed);
+    EXPECT_EQ(res.pid, -1);
+    EXPECT_NE(res.detail.find("exited during init"), std::string::npos);
+
+    // A sleeper that stays up but never publishes cnc.dat -> CncTimeout.
+    const std::string script = cfg.aeron_dir + "/sleeper.sh";
+    write_file(script, "#!/bin/sh\nsleep 30\n");
+    ASSERT_EQ(::chmod(script.c_str(), 0755), 0);
+    res = exch::launch_aeronmd(cfg, script, 150);
+    EXPECT_EQ(res.status, exch::AeronDriverLaunchStatus::CncTimeout);
+    EXPECT_NE(res.detail.find("cnc.dat"), std::string::npos);
+    if (res.pid > 0) {
+        ::kill(res.pid, SIGKILL);
+        ::waitpid(res.pid, nullptr, 0);  // reap — no stray zombie
+    }
+    std::filesystem::remove_all(cfg.aeron_dir);
+}

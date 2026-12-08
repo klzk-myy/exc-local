@@ -1861,6 +1861,21 @@ int main(int argc, char** argv) {
         }
     });
 
+    // Inbound ready fence (spec §2.7 zero-loss pessimism): every _in slot
+    // pending at this instant was enqueued while the engine was down or
+    // still in WAL/snapshot recovery — long past the gateway's bounded
+    // submit-ack window. Dispatching them now would journal+book orders
+    // the read model terminal-rejected at timeout (observed: a timed-out
+    // submit surviving in the ring and landing post-restart). Discard
+    // the backlog; the gateway fails those submits closed, and slots
+    // committed after the fence snapshot are served normally.
+    if (const uint64_t stale = core_chan.inbound().discard_pending(); stale != 0) {
+        std::fprintf(stderr,
+                     "WARN: inbound ready fence dropped %llu stale frame(s) "
+                     "enqueued before ready\n",
+                     static_cast<unsigned long long>(stale));
+    }
+
     loop.run(&g_stop);  // matching thread = main thread; SIGTERM exits cleanly.
 
     // Stop the control-path poll threads before their targets leave scope.

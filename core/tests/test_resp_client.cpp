@@ -1,12 +1,19 @@
 // Task 2.3.5/2.3.6 — RespClient tests.
 //
-// Two layers:
+// Three layers:
 //   * hermetic socketpair tests — a scripted RESP peer verifies exact wire
 //     encoding and feeds canned replies (no Redis needed);
+//   * Redis binding tests — the same scripted peer drives the RespClient-
+//     backed stores/refreshers (RedisModeStore, RedisLeaseStore,
+//     SuspensionRefresher, PriceOracleFeedRefresher,
+//     InstrumentFeedRefresher) so their request shapes and fail-closed
+//     paths are covered without a live server;
 //   * live tests gated on EXC_REDIS_TEST_ADDR (host:port of the dev
 //     coordination instance, e.g. 127.0.0.1:16379) — skipped when unset.
 
 #include <gtest/gtest.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <cerrno>
@@ -16,12 +23,18 @@
 #include <deque>
 #include <memory>
 #include <string>
-#include <sys/socket.h>
 #include <thread>
-#include <unistd.h>
 #include <vector>
 
+#include "degradation/ModeManager.hpp"
+#include "degradation/RedisModeStore.hpp"
+#include "election/LeaderLeaseStore.hpp"
 #include "redis/RespClient.hpp"
+#include "risk/InstrumentFeed.hpp"
+#include "risk/InstrumentFeedRefresher.hpp"
+#include "risk/PriceOracleFeed.hpp"
+#include "risk/SuspensionFlags.hpp"
+#include "risk/SuspensionRefresher.hpp"
 
 namespace {
 
@@ -300,6 +313,579 @@ TEST(RespClient, PeerCloseFailsClosed) {
     // Adopted fd has no reconnect target: a second attempt must fail fast.
     EXPECT_FALSE(c.get("k", &v));
     peer.join();
+}
+
+// --- Redis bindings over the scripted peer -------------------------------------
+//
+// Every RespClient-backed store/refresher takes the client as a non-owning
+// seam — attaching it to a socketpair peer lets these tests pin the exact
+// command shape on the wire and every fail-closed branch, no Redis needed.
+
+// Connect a client to a fresh socketpair whose peer runs `replies`.
+struct Bound {
+    Pair pair = socket_pair();
+    FakePeer peer;
+    exch::RespClient client{test_cfg()};
+
+    ~Bound() { join(); }  // safety net: never leave a joinable thread
+
+    bool start(std::deque<std::string> replies) {
+        if (pair.cli < 0) return false;
+        peer.replies = std::move(replies);
+        if (!peer.start(pair.srv)) return false;
+        if (!client.attach(pair.cli)) return false;
+        pair.cli = -1;  // client owns the fd now
+        return true;
+    }
+    void join() { peer.join(); }
+};
+
+// --- SuspensionRefresher ---------------------------------------------------------
+
+TEST(SuspensionRefresher, NullClientFailsClosed) {
+    exch::SuspensionRefresher r(nullptr);
+    exch::SuspensionFlags flags;
+    EXPECT_FALSE(r.refresh(&flags));
+    EXPECT_TRUE(flags.ready());  // an (unverifiable) snapshot landed
+    EXPECT_STREQ(flags.scope_for(1, "EURUSD", "FX_MAJOR"),
+                 "kill-switch state unverifiable — fail closed");
+    EXPECT_FALSE(r.refresh(nullptr));
+}
+
+TEST(SuspensionRefresher, AppliesHaltAndOtrKeys) {
+    Bound b;
+    ASSERT_TRUE(b.start({
+        "*3\r\n$14\r\nhalt:account:7\r\n$22\r\nhalt:instrument:EURUSD\r\n"
+        "$5\r\nbogus\r\n",
+        "*2\r\n$13\r\notr:breach:42\r\n$16\r\notr:breach:index\r\n",
+    }));
+    exch::SuspensionRefresher r(&b.client);
+    exch::SuspensionFlags flags;
+    EXPECT_TRUE(r.refresh(&flags));
+    ASSERT_TRUE(flags.ready());
+    EXPECT_STREQ(flags.scope_for(7, nullptr, nullptr), "ACCOUNT kill-switch active");
+    EXPECT_STREQ(flags.scope_for(1, "EURUSD", nullptr), "INSTRUMENT kill-switch active");
+    EXPECT_TRUE(flags.otr_breached(42));
+    EXPECT_FALSE(flags.otr_breached(7));
+    // Clean dims stay open; malformed keys never suspend.
+    EXPECT_EQ(flags.scope_for(1, "GBPUSD", "FX_MINOR"), nullptr);
+    b.join();
+    ASSERT_EQ(b.peer.requests.size(), 2u);
+    EXPECT_EQ(b.peer.requests[0], (std::vector<std::string>{"KEYS", "halt:*"}));
+    EXPECT_EQ(b.peer.requests[1], (std::vector<std::string>{"KEYS", "otr:breach:*"}));
+}
+
+TEST(SuspensionRefresher, ErrorReplyFailsClosed) {
+    Bound b;
+    ASSERT_TRUE(b.start({"-ERR nope\r\n"}));
+    exch::SuspensionRefresher r(&b.client);
+    exch::SuspensionFlags flags;
+    EXPECT_FALSE(r.refresh(&flags));
+    EXPECT_STREQ(flags.scope_for(1, nullptr, nullptr),
+                 "kill-switch state unverifiable — fail closed");
+    b.join();
+}
+
+TEST(SuspensionRefresher, OtrPollFailureFailsClosed) {
+    Bound b;
+    ASSERT_TRUE(b.start({
+        "*1\r\n$11\r\nhalt:global\r\n",  // halt leg clean
+        "-ERR blocked\r\n",              // otr leg fails
+    }));
+    exch::SuspensionRefresher r(&b.client);
+    exch::SuspensionFlags flags;
+    EXPECT_FALSE(r.refresh(&flags));
+    // Failed poll discards the whole snapshot — even the parsed global halt.
+    EXPECT_STREQ(flags.scope_for(1, nullptr, nullptr),
+                 "kill-switch state unverifiable — fail closed");
+    b.join();
+}
+
+TEST(SuspensionRefresher, NonArrayAndNonStringItems) {
+    // Non-array reply -> unverifiable.
+    Bound bad;
+    ASSERT_TRUE(bad.start({"+OK\r\n"}));
+    exch::SuspensionRefresher rb(&bad.client);
+    exch::SuspensionFlags fbad;
+    EXPECT_FALSE(rb.refresh(&fbad));
+    bad.join();
+
+    // Non-string array items are skipped, not fatal.
+    Bound ok;
+    ASSERT_TRUE(ok.start({
+        "*2\r\n$14\r\nhalt:account:9\r\n:5\r\n",
+        "*0\r\n",
+    }));
+    exch::SuspensionRefresher ro(&ok.client);
+    exch::SuspensionFlags fok;
+    EXPECT_TRUE(ro.refresh(&fok));
+    EXPECT_STREQ(fok.scope_for(9, nullptr, nullptr), "ACCOUNT kill-switch active");
+    ok.join();
+}
+
+// --- RedisModeStore ------------------------------------------------------------
+
+TEST(RedisModeStore, NullClientFails) {
+    exch::RedisModeStore s(nullptr);
+    exch::ModeRecord rec;
+    EXPECT_FALSE(s.write(rec));
+    EXPECT_FALSE(s.read(&rec));
+    EXPECT_FALSE(s.read(nullptr));
+}
+
+TEST(RedisModeStore, WriteSendsAtomicMset) {
+    Bound b;
+    ASSERT_TRUE(b.start({"+OK\r\n"}));
+    exch::RedisModeStore s(&b.client);
+    exch::ModeRecord rec;
+    rec.mode = exch::DegradationMode::Throttled;
+    rec.entered_at_ms = 1700000000000;
+    rec.reason = "venue news";
+    EXPECT_TRUE(s.write(rec));
+    b.join();
+    ASSERT_EQ(b.peer.requests.size(), 1u);
+    EXPECT_EQ(b.peer.requests[0],
+              (std::vector<std::string>{"MSET", "system:degradation:mode", "Throttled",
+                                        "system:degradation:entered_at", "1700000000000",
+                                        "system:degradation:reason", "venue news"}));
+}
+
+TEST(RedisModeStore, ReadAbsentReadsNormalDefault) {
+    Bound b;
+    ASSERT_TRUE(b.start({"*3\r\n$-1\r\n$-1\r\n$-1\r\n"}));
+    exch::RedisModeStore s(&b.client);
+    exch::ModeRecord rec;
+    ASSERT_TRUE(s.read(&rec));
+    EXPECT_EQ(rec.mode, exch::DegradationMode::Normal);
+    EXPECT_EQ(rec.entered_at_ms, 0);
+    EXPECT_TRUE(rec.reason.empty());
+    b.join();
+    ASSERT_EQ(b.peer.requests.size(), 1u);
+    EXPECT_EQ(b.peer.requests[0], (std::vector<std::string>{"MGET", "system:degradation:mode",
+                                                            "system:degradation:entered_at",
+                                                            "system:degradation:reason"}));
+}
+
+TEST(RedisModeStore, ReadParsesRecordAndToleratesBadStamp) {
+    Bound b;
+    ASSERT_TRUE(b.start({
+        "*3\r\n$9\r\nThrottled\r\n$13\r\n1700000000000\r\n$4\r\nnews\r\n",
+        "*3\r\n$8\r\nReadOnly\r\n$3\r\nabc\r\n$-1\r\n",
+    }));
+    exch::RedisModeStore s(&b.client);
+    exch::ModeRecord rec;
+    ASSERT_TRUE(s.read(&rec));
+    EXPECT_EQ(rec.mode, exch::DegradationMode::Throttled);
+    EXPECT_EQ(rec.entered_at_ms, 1700000000000);
+    EXPECT_EQ(rec.reason, "news");
+    // A non-numeric entered_at parses to 0 but the read still succeeds —
+    // only the mode word is load-bearing for classification.
+    ASSERT_TRUE(s.read(&rec));
+    EXPECT_EQ(rec.mode, exch::DegradationMode::ReadOnly);
+    EXPECT_EQ(rec.entered_at_ms, 0);
+    EXPECT_TRUE(rec.reason.empty());
+    b.join();
+}
+
+TEST(RedisModeStore, ReadForeignModeAndBadShapesFail) {
+    Bound b;
+    ASSERT_TRUE(b.start({
+        "*3\r\n$5\r\nBOGUS\r\n$-1\r\n$-1\r\n",  // unclassifiable mode word
+        "*2\r\n$6\r\nNormal\r\n$-1\r\n",        // wrong arity
+        "+OK\r\n",                              // not an array
+    }));
+    exch::RedisModeStore s(&b.client);
+    exch::ModeRecord rec;
+    EXPECT_FALSE(s.read(&rec));
+    EXPECT_FALSE(s.read(&rec));
+    EXPECT_FALSE(s.read(&rec));
+    b.join();
+}
+
+// --- PriceOracleFeedRefresher ---------------------------------------------------
+
+TEST(PriceOracleFeed, ParseRejectsAnythingUnclean) {
+    int64_t t = -1;
+    EXPECT_TRUE(exch::parse_oracle_price("0", &t));
+    EXPECT_EQ(t, 0);
+    EXPECT_TRUE(exch::parse_oracle_price("108500000000", &t));
+    EXPECT_EQ(t, 108500000000);
+    EXPECT_TRUE(exch::parse_oracle_price("-5", &t));
+    EXPECT_EQ(t, -5);
+    EXPECT_TRUE(exch::parse_oracle_price("9223372036854775807", &t));
+    EXPECT_EQ(t, INT64_MAX);
+    EXPECT_FALSE(exch::parse_oracle_price("", &t));
+    EXPECT_FALSE(exch::parse_oracle_price("-", &t));
+    EXPECT_FALSE(exch::parse_oracle_price("12a", &t));
+    EXPECT_FALSE(exch::parse_oracle_price(" 5", &t));
+    EXPECT_FALSE(exch::parse_oracle_price("+5", &t));
+    EXPECT_FALSE(exch::parse_oracle_price("9223372036854775808", &t));  // ovf
+    EXPECT_FALSE(exch::parse_oracle_price(std::string(21, '9'), &t));
+    EXPECT_FALSE(exch::parse_oracle_price("1", nullptr));
+}
+
+TEST(PriceOracleFeedRefresher, NullArgsAndDisconnectedFailClosed) {
+    exch::PriceOracleFeed feed;
+    exch::PriceOracleFeedRefresher nullc(nullptr, "EURUSD", nullptr);
+    EXPECT_FALSE(nullc.refresh(&feed));
+    EXPECT_FALSE(feed.snapshot().verifiable);
+    EXPECT_FALSE(nullc.refresh(nullptr));
+
+    // Client exists but never attached -> not connected -> fail closed.
+    exch::RespClient detached(test_cfg());
+    exch::PriceOracleFeedRefresher r(&detached, "EURUSD", nullptr);
+    EXPECT_FALSE(r.refresh(&feed));
+    EXPECT_FALSE(feed.snapshot().verifiable);
+}
+
+TEST(PriceOracleFeedRefresher, AppliesMarkIndexAndAbsentSources) {
+    Bound b;
+    ASSERT_TRUE(b.start({
+        "*4\r\n$12\r\n108500000000\r\n$19\r\n1700000000000000001\r\n"
+        "$12\r\n108510000000\r\n$19\r\n1700000000000000002\r\n",
+        "*4\r\n$-1\r\n$-1\r\n$-1\r\n$-1\r\n",
+        "*4\r\n$-1\r\n$19\r\n1700000000000000099\r\n$-1\r\n$-1\r\n",
+    }));
+    std::string owned;
+    exch::PriceOracleFeedRefresher r(&b.client, "EURUSD", &owned);
+    EXPECT_EQ(owned, "EURUSD");  // storage owns the transient view
+    exch::PriceOracleFeed feed;
+
+    ASSERT_TRUE(r.refresh(&feed));
+    auto s = feed.snapshot();
+    EXPECT_TRUE(s.verifiable);
+    EXPECT_EQ(s.mark_ticks, 108500000000);
+    EXPECT_EQ(s.mark_ts_ns, 1700000000000000001);
+    EXPECT_EQ(s.index_ticks, 108510000000);
+    EXPECT_EQ(s.index_ts_ns, 1700000000000000002);
+
+    // All sources absent is legal — verifiable with zeroed fields.
+    ASSERT_TRUE(r.refresh(&feed));
+    s = feed.snapshot();
+    EXPECT_TRUE(s.verifiable);
+    EXPECT_EQ(s.mark_ticks, 0);
+
+    // Half-published pair: stamp without price is zeroed coherently.
+    ASSERT_TRUE(r.refresh(&feed));
+    s = feed.snapshot();
+    EXPECT_TRUE(s.verifiable);
+    EXPECT_EQ(s.mark_ticks, 0);
+    EXPECT_EQ(s.mark_ts_ns, 0);  // orphaned stamp dropped
+    b.join();
+    ASSERT_EQ(b.peer.requests.size(), 3u);
+    EXPECT_EQ(b.peer.requests[0],
+              (std::vector<std::string>{"MGET", "oracle:mark:EURUSD", "oracle:mark:EURUSD:ts",
+                                        "oracle:index:EURUSD", "oracle:index:EURUSD:ts"}));
+}
+
+TEST(PriceOracleFeedRefresher, BadValueAndBadArityFailClosed) {
+    Bound b;
+    ASSERT_TRUE(b.start({
+        "*4\r\n$7\r\ngarbage\r\n$-1\r\n$-1\r\n$-1\r\n",  // unparseable mark
+        "*3\r\n$-1\r\n$-1\r\n$-1\r\n",                   // wrong arity
+    }));
+    exch::PriceOracleFeedRefresher r(&b.client, "EURUSD", nullptr);
+    exch::PriceOracleFeed feed;
+    EXPECT_FALSE(r.refresh(&feed));
+    EXPECT_FALSE(feed.snapshot().verifiable);
+    EXPECT_FALSE(r.refresh(&feed));
+    EXPECT_FALSE(feed.snapshot().verifiable);
+    b.join();
+}
+
+// --- InstrumentFeedRefresher ----------------------------------------------------
+
+// RESP helpers keep the scripted replies readable. nullptr item = nil bulk.
+std::string bulk(std::string_view s) {
+    return "$" + std::to_string(s.size()) + "\r\n" + std::string(s) + "\r\n";
+}
+std::string mget_reply(std::initializer_list<const char*> items) {
+    std::string r = "*" + std::to_string(items.size()) + "\r\n";
+    for (const char* s : items) r += s == nullptr ? "$-1\r\n" : bulk(s);
+    return r;
+}
+
+TEST(InstrumentFeedRefresher, RefreshActiveNoAuctionNoMarket) {
+    Bound b;
+    ASSERT_TRUE(b.start({mget_reply({"ACTIVE", nullptr, nullptr, nullptr})}));
+    exch::InstrumentFeed feed;
+    exch::InstrumentFeedRefresher r(&b.client, "EURUSD");
+    ASSERT_TRUE(r.refresh(&feed));
+    const auto s = feed.snapshot();
+    EXPECT_TRUE(s.verifiable);
+    EXPECT_EQ(s.status, exch::InstrumentStatus::ACTIVE);
+    EXPECT_FALSE(s.auction_armed);
+    EXPECT_FALSE(s.market_known);
+    b.join();
+    ASSERT_EQ(b.peer.requests.size(), 1u);
+    EXPECT_EQ(
+        b.peer.requests[0],
+        (std::vector<std::string>{"MGET", "instrument:status:EURUSD", "instrument:auction:EURUSD",
+                                  "instrument:auction:EURUSD:result", "market:hours"}));
+}
+
+TEST(InstrumentFeedRefresher, AbsentAndUnknownStatusesFailToDraft) {
+    Bound b;
+    ASSERT_TRUE(b.start({
+        mget_reply({nullptr, nullptr, nullptr, nullptr}),
+        mget_reply({"GIBBERISH", nullptr, nullptr, nullptr}),
+    }));
+    exch::InstrumentFeed feed;
+    exch::InstrumentFeedRefresher r(&b.client, "EURUSD");
+    ASSERT_TRUE(r.refresh(&feed));
+    EXPECT_EQ(feed.snapshot().status, exch::InstrumentStatus::DRAFT);
+    ASSERT_TRUE(r.refresh(&feed));
+    const auto s = feed.snapshot();
+    // Unknown status word keeps the round verifiable but fails to DRAFT —
+    // never silently ACTIVE.
+    EXPECT_TRUE(s.verifiable);
+    EXPECT_EQ(s.status, exch::InstrumentStatus::DRAFT);
+    b.join();
+}
+
+TEST(InstrumentFeedRefresher, ArmedAuctionEvictsStaleResultKey) {
+    Bound b;
+    ASSERT_TRUE(b.start({
+        mget_reply({"ACTIVE", "CALL:12345", "CLEARED", nullptr}),
+        ":1\r\n",  // DEL of the stale :result marker
+    }));
+    exch::InstrumentFeed feed;
+    exch::InstrumentFeedRefresher r(&b.client, "EURUSD");
+    ASSERT_TRUE(r.refresh(&feed));
+    const auto s = feed.snapshot();
+    EXPECT_TRUE(s.auction_armed);
+    EXPECT_EQ(s.auction_deadline_ns, 12345);
+    b.join();
+    // A new armed auction with a leftover :result marker must evict it.
+    ASSERT_EQ(b.peer.requests.size(), 2u);
+    EXPECT_EQ(b.peer.requests[1],
+              (std::vector<std::string>{"DEL", "instrument:auction:EURUSD:result"}));
+}
+
+TEST(InstrumentFeedRefresher, FlushPublishesClearedResultAndReleasesKey) {
+    Bound b;
+    ASSERT_TRUE(b.start({
+        mget_reply({"ACTIVE", "CALL:999", nullptr, nullptr}),
+        "+OK\r\n",  // SET :result CLEARED
+        ":1\r\n",   // Lua conditional DEL of the consumed armed value
+    }));
+    exch::InstrumentFeed feed;
+    feed.request_auction_result(999, /*cleared=*/true);
+    exch::InstrumentFeedRefresher r(&b.client, "EURUSD");
+    ASSERT_TRUE(r.refresh(&feed));
+    EXPECT_EQ(feed.auction_result_pending(), 0);  // request consumed
+    b.join();
+    ASSERT_EQ(b.peer.requests.size(), 3u);
+    EXPECT_EQ(b.peer.requests[1],
+              (std::vector<std::string>{"SET", "instrument:auction:EURUSD:result", "CLEARED"}));
+    const auto& ev = b.peer.requests[2];
+    ASSERT_EQ(ev.size(), 6u);
+    EXPECT_EQ(ev[0], "EVAL");
+    EXPECT_EQ(ev[2], "1");
+    EXPECT_EQ(ev[3], "instrument:auction:EURUSD");
+    EXPECT_EQ(ev[4], "CALL:999");
+    EXPECT_EQ(ev[5], "EXTEND:999");
+}
+
+TEST(InstrumentFeedRefresher, FlushFailedResultKeepsArmedKey) {
+    Bound b;
+    ASSERT_TRUE(b.start({
+        mget_reply({"ACTIVE", "CALL:999", nullptr, nullptr}),
+        "+OK\r\n",  // SET :result FAILED — no conditional DEL follows
+    }));
+    exch::InstrumentFeed feed;
+    feed.request_auction_result(999, /*cleared=*/false);
+    exch::InstrumentFeedRefresher r(&b.client, "EURUSD");
+    ASSERT_TRUE(r.refresh(&feed));
+    b.join();
+    ASSERT_EQ(b.peer.requests.size(), 2u);
+    EXPECT_EQ(b.peer.requests[1],
+              (std::vector<std::string>{"SET", "instrument:auction:EURUSD:result", "FAILED"}));
+}
+
+TEST(InstrumentFeedRefresher, ParseFaultsMarkUnverifiable) {
+    Bound b;
+    ASSERT_TRUE(b.start({
+        mget_reply({"ACTIVE", "BOGUS:999", nullptr, nullptr}),  // bad auction value
+        mget_reply({"ACTIVE", nullptr, nullptr, "{\"open_utc\":\"X\"}"}),
+        "*3\r\n$-1\r\n$-1\r\n$-1\r\n",  // wrong arity
+    }));
+    exch::InstrumentFeed feed;
+    exch::InstrumentFeedRefresher r(&b.client, "EURUSD");
+    EXPECT_FALSE(r.refresh(&feed));
+    EXPECT_FALSE(feed.snapshot().verifiable);
+    EXPECT_FALSE(r.refresh(&feed));
+    EXPECT_FALSE(feed.snapshot().verifiable);
+    EXPECT_FALSE(r.refresh(&feed));
+    EXPECT_FALSE(feed.snapshot().verifiable);
+    b.join();
+}
+
+TEST(InstrumentFeedRefresher, MarketHoursProjectIntoSnapshot) {
+    Bound b;
+    ASSERT_TRUE(b.start(
+        {mget_reply({"ACTIVE", nullptr, nullptr,
+                     "{\"open_utc\":\"SUN 21:00\",\"close_utc\":\"FRI 22:00\","
+                     "\"pre_open_utc\":\"SUN 20:30\",\"overrides\":["
+                     "{\"date\":\"2026-12-25\",\"closed\":true},"
+                     "{\"date\":\"2026-12-26\",\"open\":\"09:00\",\"close\":\"17:00\"}]}"})}));
+    exch::InstrumentFeed feed;
+    exch::InstrumentFeedRefresher r(&b.client, "EURUSD");
+    ASSERT_TRUE(r.refresh(&feed));
+    const auto s = feed.snapshot();
+    ASSERT_TRUE(s.verifiable);
+    ASSERT_TRUE(s.market_known);
+    EXPECT_EQ(s.market.open_sow, 21 * 3600);
+    EXPECT_EQ(s.market.pre_open_sow, 20 * 3600 + 30 * 60);
+    EXPECT_EQ(s.market.close_sow, 5 * 86400 + 22 * 3600);
+    ASSERT_EQ(s.market.override_count, 2u);
+    EXPECT_TRUE(s.market.overrides[0].closed);
+    EXPECT_EQ(s.market.overrides[1].open_sod, 9 * 3600);
+    EXPECT_EQ(s.market.overrides[1].close_sod, 17 * 3600);
+    b.join();
+}
+
+TEST(InstrumentFeedRefresher, NullAndDisconnectedFailClosed) {
+    exch::InstrumentFeed feed;
+    exch::InstrumentFeedRefresher nullc(nullptr, "EURUSD");
+    EXPECT_FALSE(nullc.refresh(&feed));
+    EXPECT_FALSE(feed.snapshot().verifiable);
+    exch::RespClient detached(test_cfg());
+    exch::InstrumentFeedRefresher r(&detached, "EURUSD");
+    EXPECT_FALSE(r.refresh(&feed));
+    EXPECT_FALSE(feed.snapshot().verifiable);
+}
+
+// --- RedisLeaseStore ------------------------------------------------------------
+
+TEST(RedisLeaseStore, ShardScopedKeysAndBadNodeIds) {
+    Bound b;
+    ASSERT_TRUE(b.start({}));
+    exch::RedisLeaseStore s(&b.client, 5);
+    EXPECT_EQ(s.lease_key(), "engine:leader:5");
+    bool granted = false;
+    uint64_t epoch = 0;
+    // Charset violations are rejected before any traffic hits the wire.
+    EXPECT_FALSE(s.try_acquire("bad id", 2000, &granted, &epoch));
+    EXPECT_EQ(s.heartbeat("bad\"id", 1, 2000, nullptr), exch::LeaseCheck::Error);
+    EXPECT_FALSE(s.release("bad id", 1));
+    b.join();
+    EXPECT_TRUE(b.peer.requests.empty());
+}
+
+TEST(RedisLeaseStore, TryAcquireGrantedAndContended) {
+    Bound b;
+    ASSERT_TRUE(b.start({
+        "*2\r\n:1\r\n:42\r\n",  // claimed, epoch 42
+        "*2\r\n:0\r\n:43\r\n",  // held by another holder at epoch 43
+    }));
+    exch::RedisLeaseStore s(&b.client, 5);
+    bool granted = false;
+    uint64_t epoch = 0;
+    ASSERT_TRUE(s.try_acquire("node-1", 2000, &granted, &epoch));
+    EXPECT_TRUE(granted);
+    EXPECT_EQ(epoch, 42u);
+    ASSERT_TRUE(s.try_acquire("node-1", 2000, &granted, &epoch));
+    EXPECT_FALSE(granted);
+    EXPECT_EQ(epoch, 43u);
+    b.join();
+    ASSERT_EQ(b.peer.requests.size(), 2u);
+    const auto& req = b.peer.requests[0];
+    ASSERT_EQ(req.size(), 7u);
+    EXPECT_EQ(req[0], "EVAL");
+    EXPECT_EQ(req[2], "2");
+    EXPECT_EQ(req[3], "engine:leader:5");
+    EXPECT_EQ(req[4], "engine:leader:epoch:5");
+    EXPECT_EQ(req[5], "node-1");
+    EXPECT_EQ(req[6], "2000");
+}
+
+TEST(RedisLeaseStore, HeartbeatDecodesAllVerdicts) {
+    Bound b;
+    ASSERT_TRUE(b.start({
+        "*2\r\n:0\r\n:42\r\n",  // Held
+        "*2\r\n:1\r\n:43\r\n",  // Superseded — epoch moves forward
+        "*2\r\n:2\r\n:-1\r\n",  // Absent
+        "*2\r\n:9\r\n:1\r\n",   // unknown code -> Error
+        "+OK\r\n",              // wrong shape -> Error
+    }));
+    exch::RedisLeaseStore s(&b.client, 5);
+    uint64_t cur = 0;
+    EXPECT_EQ(s.heartbeat("node-1", 42, 2000, &cur), exch::LeaseCheck::Held);
+    EXPECT_EQ(cur, 42u);
+    EXPECT_EQ(s.heartbeat("node-1", 42, 2000, &cur), exch::LeaseCheck::Superseded);
+    EXPECT_EQ(cur, 43u);
+    EXPECT_EQ(s.heartbeat("node-1", 42, 2000, &cur), exch::LeaseCheck::Absent);
+    EXPECT_EQ(cur, 0u);  // -1 epoch never surfaces
+    EXPECT_EQ(s.heartbeat("node-1", 42, 2000, &cur), exch::LeaseCheck::Error);
+    EXPECT_EQ(s.heartbeat("node-1", 42, 2000, &cur), exch::LeaseCheck::Error);
+    b.join();
+    const auto& req = b.peer.requests[0];
+    ASSERT_EQ(req.size(), 9u);
+    EXPECT_EQ(req[3], "engine:leader:5");
+    EXPECT_EQ(req[4], "leader:heartbeat:5");
+    EXPECT_EQ(req[5], "node-1");
+    EXPECT_EQ(req[6], "42");
+    EXPECT_EQ(req[7], "2000");
+    EXPECT_EQ(req[8], "15000");  // kLeaderHbKeyTtlMs
+}
+
+TEST(RedisLeaseStore, ReleaseIsTokenChecked) {
+    Bound b;
+    ASSERT_TRUE(b.start({":1\r\n", ":0\r\n"}));
+    exch::RedisLeaseStore s(&b.client, 5);
+    EXPECT_TRUE(s.release("node-1", 42));
+    EXPECT_FALSE(s.release("node-1", 43));  // not ours -> 0 from the script
+    b.join();
+    const auto& req = b.peer.requests[0];
+    ASSERT_EQ(req.size(), 6u);
+    EXPECT_EQ(req[0], "EVAL");
+    EXPECT_EQ(req[2], "1");
+    EXPECT_EQ(req[3], "engine:leader:5");
+    EXPECT_EQ(req[4], "node-1");
+    EXPECT_EQ(req[5], "42");
+}
+
+TEST(RedisLeaseStore, ReadDecodesPresentAbsentAndForeign) {
+    const std::string val = exch::format_lease_value(9, "n2");
+    Bound b;
+    ASSERT_TRUE(b.start({
+        "*3\r\n:1\r\n" + bulk(val) + ":1999\r\n",  // present
+        "*3\r\n:0\r\n$0\r\n\r\n:-2\r\n",           // absent
+        "*3\r\n:1\r\n$7\r\ngarbage\r\n:-1\r\n",    // foreign value
+        "*2\r\n:1\r\n$-1\r\n",                     // wrong arity
+    }));
+    exch::RedisLeaseStore s(&b.client, 5);
+    exch::LeaseRecord rec;
+    ASSERT_TRUE(s.read(&rec));
+    EXPECT_TRUE(rec.present);
+    EXPECT_EQ(rec.epoch, 9u);
+    EXPECT_EQ(rec.leader, "n2");
+    EXPECT_EQ(rec.ttl_ms, 1999);
+    ASSERT_TRUE(s.read(&rec));
+    EXPECT_FALSE(rec.present);
+    EXPECT_EQ(rec.ttl_ms, -2);
+    // Unparseable lease state reports absent, never trusted.
+    ASSERT_TRUE(s.read(&rec));
+    EXPECT_FALSE(rec.present);
+    EXPECT_EQ(rec.ttl_ms, -2);
+    EXPECT_FALSE(s.read(&rec));
+    b.join();
+}
+
+TEST(RedisLeaseStore, NullClientFailsEverywhere) {
+    exch::RedisLeaseStore s(nullptr, 5);
+    // Guard clauses return before touching out-params — callers must only
+    // read them on a true return.
+    bool granted = true;
+    uint64_t epoch = 7;
+    EXPECT_FALSE(s.try_acquire("n", 2000, &granted, &epoch));
+    EXPECT_FALSE(s.try_acquire("n", 2000, nullptr, &epoch));
+    EXPECT_EQ(s.heartbeat("n", 1, 2000, nullptr), exch::LeaseCheck::Error);
+    EXPECT_FALSE(s.release("n", 1));
+    exch::LeaseRecord rec;
+    EXPECT_FALSE(s.read(&rec));
+    EXPECT_FALSE(s.read(nullptr));
 }
 
 // --- live tests (gated) ---------------------------------------------------------
