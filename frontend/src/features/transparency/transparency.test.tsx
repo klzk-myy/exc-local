@@ -24,7 +24,7 @@ describe('StatusPage (no auth)', () => {
           state: 'OPEN',
           market_open: true,
           consistent: true,
-          shard_coverage: '8/8 shards OPEN',
+          shard_coverage: '8/8 shards open',
           next_state: 'PRE_CLOSE',
           next_transition_at: '2026-10-02T22:00:00Z',
         },
@@ -62,9 +62,9 @@ describe('StatusPage (no auth)', () => {
       },
     });
     renderApp(<StatusPage />);
-    expect(await screen.findByText('OPEN')).toBeInTheDocument();
-    expect(screen.getByText('8/8 shards OPEN')).toBeInTheDocument();
-    expect(screen.getByText('YES')).toBeInTheDocument();
+    expect(await screen.findByText('Open')).toBeInTheDocument();
+    expect(screen.getByText('8/8 shards open')).toBeInTheDocument();
+    expect(screen.getByText('Yes')).toBeInTheDocument();
     expect(screen.getByText('Elevated order latency')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Postmortem' })).toHaveAttribute(
       'href',

@@ -97,7 +97,7 @@ export function MarketTrades({ symbol, client = wsClient }: { symbol: string; cl
           {rows.length === 0 && (
             <tr>
               <td className={`${tdCls} text-neutral-500`} colSpan={4}>
-                Waiting for prints…
+                Waiting for prints — fills appear here as orders match.
               </td>
             </tr>
           )}

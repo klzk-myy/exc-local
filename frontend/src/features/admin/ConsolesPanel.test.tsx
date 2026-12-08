@@ -56,7 +56,7 @@ describe('ConsolesPanel — KYC queue', () => {
     renderApp(<AdminPage />, '/admin');
 
     expect(await screen.findByText('1001')).toBeInTheDocument();
-    expect(screen.getByText('PENDING REVIEW')).toBeInTheDocument();
+    expect(screen.getByText('Pending review')).toBeInTheDocument();
     const approve = await screen.findByRole('button', { name: 'Approve' });
     await userEvent.setup().click(approve);
     await waitFor(() =>

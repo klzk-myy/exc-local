@@ -16,7 +16,13 @@ import { useState } from 'react';
 import { wsClient } from '@/app/runtime';
 import { useWatchlist, useWatchlistStore } from '@/lib/alerts';
 import { useSessionStore } from '@/lib/auth/session';
-import { formatPrice, metaFor, useInstruments } from '@/lib/input-helpers';
+import {
+  displaySymbol,
+  formatPrice,
+  metaFor,
+  PRODUCT_CLASS_LABEL,
+  useInstruments,
+} from '@/lib/input-helpers';
 import { tickerChannel } from '@/lib/market/channels';
 import { isFxMarketOpen, nextFxMarketTransitionMs } from '@/lib/market/tradingHours';
 import { parseTicker24h, type Ticker24h } from '@/lib/market/wire';
@@ -28,7 +34,7 @@ import { useChannel, type WsClient } from '@/lib/ws';
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <span className="flex items-baseline gap-1">
-      <span className="text-[10px] uppercase tracking-wide text-neutral-500">{label}</span>
+      <span className="text-xs text-neutral-500">{label}</span>
       <span className="font-mono text-xs text-neutral-200">{value}</span>
     </span>
   );
@@ -44,7 +50,7 @@ function SessionChip() {
   return (
     <span
       role="status"
-      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+      className={`rounded px-1.5 py-0.5 text-xs font-semibold ${
         open ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-400'
       }`}
       title={
@@ -123,19 +129,37 @@ export function TickerStrip({ symbol, client = wsClient }: { symbol: string; cli
               ))}
             </optgroup>
           )}
-          <optgroup label="All instruments">
-            {allSymbols
-              .filter((s) => !watchlist.includes(s))
-              .map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-          </optgroup>
+          {/* Binance-style product sections — instruments group by class
+              (Spot / Forwards / Swaps / NDFs / Options), derivative
+              symbols render as `BASE/QUOTE TAG`. */}
+          {(['SPOT', 'FORWARD', 'SWAP', 'NDF', 'OPTION'] as const).map((cls) => {
+            const inClass = [...instruments.values()].filter(
+              (m) => m.type === cls && !watchlist.includes(m.symbol),
+            );
+            if (inClass.length === 0) return null;
+            return (
+              <optgroup key={cls} label={PRODUCT_CLASS_LABEL[cls] ?? cls}>
+                {inClass.map((m) => (
+                  <option key={m.symbol} value={m.symbol}>
+                    {displaySymbol(m.symbol, m.type)}
+                  </option>
+                ))}
+              </optgroup>
+            );
+          })}
           {symbol !== '' && !allSymbols.includes(symbol) && (
             <option value={symbol}>{symbol}</option>
           )}
         </select>
+        {/* Product tag — Binance-style class chip next to the pair. */}
+        {meta !== undefined && meta.type !== 'SPOT' && (
+          <span
+            className="rounded bg-sky-900/60 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-300"
+            aria-label={`instrument class ${meta.type}`}
+          >
+            {displaySymbol(meta.symbol, meta.type).split(' ').pop()}
+          </span>
+        )}
       </span>
       <span className={`font-mono text-sm font-semibold ${pctCls}`}>
         {ticker !== null ? formatPrice(meta, ticker.close) : '—'}

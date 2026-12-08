@@ -5,7 +5,7 @@
  *     margin — real-time via private:positions
  *   - Balances: currency / free (available) / used (locked) / total —
  *     real-time via private:balances
- *   - STALE MARKS badge ties mark-price freshness to the ws channel
+ *   - Stale marks badge ties mark-price freshness to the ws channel
  *     health surface (Task 10.3.19 — >3s silence flags stale)
  *   - Close = opposing reduce-only MARKET order through the idempotent
  *     order pipeline (there is no per-position REST close endpoint;
@@ -13,6 +13,7 @@
  *     canonical per-position close)
  */
 import { useState } from 'react';
+import { Link } from 'react-router';
 
 import { apiClient, wsClient } from '@/app/runtime';
 import { ApiError, type ApiClient } from '@/lib/api';
@@ -27,6 +28,7 @@ import {
 } from '@/lib/market/format';
 import { useInstruments } from '@/lib/market/hooks';
 import { usePendingOrders } from '@/lib/market/pending';
+import { EmptyState } from '@/lib/ui';
 import type { PositionRow } from '@/lib/market/wire';
 import type { WsClient } from '@/lib/ws';
 import { useWsStatus } from '@/lib/ws';
@@ -34,7 +36,7 @@ import { useWsStatus } from '@/lib/ws';
 import { usePortfolio } from './usePortfolio';
 
 const thCls =
-  'px-2 py-1.5 text-left text-[10px] font-medium uppercase tracking-wide text-neutral-500';
+  'px-2 py-1.5 text-left text-xs font-medium text-neutral-500';
 const tdCls = 'px-2 py-1.5 font-mono text-xs text-neutral-200';
 
 function CloseButton(props: { position: PositionRow; api: ApiClient; disabled: boolean }) {
@@ -87,12 +89,12 @@ function CloseButton(props: { position: PositionRow; api: ApiClient; disabled: b
         disabled={disabled || busy}
         onClick={() => void close()}
         aria-label={`Close ${position.symbol} ${position.side}`}
-        className="rounded border border-red-900 px-2 py-0.5 text-[10px] font-medium text-red-400 hover:bg-red-950/50 disabled:cursor-not-allowed disabled:opacity-40"
+        className="rounded border border-red-900 px-2 py-0.5 text-xs font-medium text-red-400 hover:bg-red-950/50 disabled:cursor-not-allowed disabled:opacity-40"
       >
         {busy ? 'Closing…' : 'Close'}
       </button>
       {error !== null && (
-        <span role="alert" className="text-[10px] text-red-400">
+        <span role="alert" className="text-xs text-red-400">
           {error}
         </span>
       )}
@@ -113,19 +115,19 @@ export function Portfolio(props: PortfolioProps) {
   const status = useWsStatus(ws);
 
   return (
-    <div className="grid gap-4 lg:grid-cols-3">
+    <div className="grid gap-4 lg:grid-cols-5">
       <section
         aria-label="Open positions"
-        className="min-w-0 rounded-lg border border-neutral-800 bg-neutral-900 lg:col-span-2"
+        className="min-w-0 rounded-lg border border-neutral-800 bg-neutral-900 lg:col-span-3"
       >
         <header className="flex items-center justify-between border-b border-neutral-800 px-3 py-2">
           <h2 className="text-sm font-semibold">Positions</h2>
           {marksStale && (
             <span
               role="status"
-              className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400"
+              className="rounded bg-amber-500/20 px-1.5 py-0.5 text-xs font-semibold text-amber-400"
             >
-              STALE MARKS
+              Stale marks
             </span>
           )}
         </header>
@@ -182,7 +184,7 @@ export function Portfolio(props: PortfolioProps) {
                       <td className={`${tdCls} text-neutral-100`}>{p.symbol}</td>
                       <td className={tdCls}>
                         <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                          className={`rounded px-1.5 py-0.5 text-xs font-semibold ${
                             p.side === 'LONG'
                               ? 'bg-emerald-500/15 text-emerald-400'
                               : 'bg-red-500/15 text-red-400'
@@ -192,7 +194,7 @@ export function Portfolio(props: PortfolioProps) {
                         </span>
                       </td>
                       <td className={`${tdCls} text-right`}>
-                        {inst ? formatQty(p.quantity, inst) : p.quantity}
+                        {inst ? formatQty(p.quantity, inst) : formatDecimal(p.quantity, 4)}
                       </td>
                       <td className={`${tdCls} text-right`}>
                         {inst ? formatPrice(p.entryPrice, inst) : p.entryPrice}
@@ -230,7 +232,16 @@ export function Portfolio(props: PortfolioProps) {
             Loading balances…
           </p>
         ) : balances.length === 0 && error === null ? (
-          <p className="p-4 text-center text-sm text-neutral-500">No balances</p>
+          <EmptyState
+            compact
+            title="No balances"
+            hint="This account holds no settled funds yet."
+            action={
+              <Link to="/funding" className="text-xs font-medium text-sky-400 hover:text-sky-300">
+                Fund the account →
+              </Link>
+            }
+          />
         ) : (
           <div className="relative overflow-x-auto" tabIndex={0}>
             <table className="w-full">

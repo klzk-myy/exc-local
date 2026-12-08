@@ -86,7 +86,7 @@ export function TradeOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
 
       <div className="grid gap-4 md:grid-cols-2">
         <div>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+          <h3 className="mb-2 text-xs font-semibold text-neutral-500">
             Order audit trail
           </h3>
           <form
@@ -123,7 +123,7 @@ export function TradeOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             doBust.mutate();
           }}
         >
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+          <h3 className="text-xs font-semibold text-neutral-500">
             Trade bust / price adjust (dual control)
           </h3>
           <label className={labelCls}>

@@ -317,16 +317,16 @@ export function DepthChart({ symbol, client = wsClient, bare = false }: DepthCha
               aria-hidden="true"
             />
             <div
-              className="pointer-events-none absolute bottom-0 -translate-x-1/2 text-[9px] text-sky-400"
+              className="pointer-events-none absolute bottom-0 -translate-x-1/2 text-xs text-sky-400"
               style={{ left: midX }}
             >
               mid {geom.mid.toFixed(decimals)}
             </div>
             {/* side labels — non-color distinguisher */}
-            <span className="pointer-events-none absolute left-2 top-1 text-[10px] font-semibold text-emerald-400">
+            <span className="pointer-events-none absolute left-2 top-1 text-xs font-semibold text-emerald-400">
               ▲ BIDS
             </span>
-            <span className="pointer-events-none absolute right-2 top-1 text-[10px] font-semibold text-red-400">
+            <span className="pointer-events-none absolute right-2 top-1 text-xs font-semibold text-red-400">
               ASKS ▼
             </span>
           </>

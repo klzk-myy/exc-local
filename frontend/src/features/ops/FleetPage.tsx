@@ -26,7 +26,6 @@ import {
 import {
   EnvSwitcher,
   EnvWatermark,
-  EnvPill,
   useBoundAdminApi,
   type BoundAdminApi,
 } from '@/lib/env';
@@ -352,7 +351,6 @@ function Fleet({ api }: { api: ApiClient }) {
         <h1 className="text-2xl font-semibold">Fleet</h1>
         <div className="flex items-center gap-3">
           <EnvSwitcher />
-          <EnvPill />
         </div>
       </div>
       <div className="space-y-4">

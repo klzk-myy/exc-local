@@ -9,7 +9,7 @@ import { Link, useParams } from 'react-router';
 
 import { apiClient } from '@/app/runtime';
 import { RequireAuth } from '@/features/auth/guards';
-import { ErrorBox, StatusBadge, btnGhost, cardCls, formatCountdown, useNow } from '@/lib/ui';
+import { formatTs,  ErrorBox, StatusBadge, btnGhost, cardCls, formatCountdown, useNow  } from '@/lib/ui';
 
 import * as api from './api';
 
@@ -23,7 +23,7 @@ function StatusTimeline({ status }: { status: string }) {
         <li key={s} className="flex items-center">
           <span
             className={`rounded px-2 py-0.5 text-xs ${
-              idx >= 0 && i <= idx ? 'bg-sky-600/60 text-white' : 'bg-neutral-800 text-neutral-500'
+              idx >= 0 && i <= idx ? 'bg-sky-700/60 text-white' : 'bg-neutral-800 text-neutral-500'
             }`}
             aria-current={i === idx ? 'step' : undefined}
           >
@@ -48,7 +48,7 @@ function SlaBlock({ ticket }: { ticket: api.Ticket }) {
         <dd>
           {ticket.acknowledged_at !== undefined && ticket.acknowledged_at !== null ? (
             <span className="text-emerald-400">
-              acknowledged {new Date(ticket.acknowledged_at).toLocaleString()}
+              acknowledged {formatTs(ticket.acknowledged_at)}
             </span>
           ) : ticket.sla_due_at !== undefined ? (
             ticket.sla_breached === true || Date.parse(ticket.sla_due_at) <= now ? (
@@ -139,7 +139,7 @@ export default function TicketDetailPage() {
                 >
                   <p className="mb-1 text-xs text-neutral-500">
                     {n.author_kind === 'ADMIN' ? 'Support' : 'You'} ·{' '}
-                    {new Date(n.created_at).toLocaleString()}
+                    {formatTs(n.created_at)}
                   </p>
                   <p className="whitespace-pre-wrap text-neutral-200">{n.body}</p>
                 </li>

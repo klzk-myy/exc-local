@@ -8,7 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { apiClient } from '@/app/runtime';
 import { ApiError } from '@/lib/api';
-import { ErrorBox, cardCls, tableCls, tdCls, thCls } from '@/lib/ui';
+import { humanToken, ErrorBox, cardCls, tableCls, tdCls, thCls } from '@/lib/ui';
 import { UnavailablePanel, isNotImplemented } from '@/lib/input-helpers';
 
 import {
@@ -254,7 +254,7 @@ export function SystemInfoPanel() {
                     {c.name}
                     {c.critical ? ' (critical)' : ''}
                   </td>
-                  <td className={`${tdCls} ${STATE_STYLE[c.state] ?? ''}`}>{c.state}</td>
+                  <td className={`${tdCls} ${STATE_STYLE[c.state] ?? ''}`}>{humanToken(c.state)}</td>
                   <td className={tdCls + ' font-mono'}>
                     {c.latencyMs !== null ? `${c.latencyMs.toFixed(1)}ms` : '—'}
                   </td>

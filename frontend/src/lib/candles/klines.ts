@@ -13,6 +13,7 @@
  * get a clean Candle[] in ASCENDING time order.
  */
 import type { ApiClient } from '@/lib/api/client';
+import { apiSymbol } from '@/lib/trading/fx';
 
 export interface Candle {
   openTimeMs: number;
@@ -104,7 +105,7 @@ export async function fetchKlines(
   const collected: Candle[] = [];
 
   for (let page = 0; page < maxPages; page++) {
-    const res = await api.get<KlineResponse>(`/klines/${encodeURIComponent(symbol)}`, {
+    const res = await api.get<KlineResponse>(`/klines/${encodeURIComponent(apiSymbol(symbol))}`, {
       query: {
         interval,
         limit,

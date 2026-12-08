@@ -200,7 +200,7 @@ export function PoliciesPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Policy version"
           className={inputCls}
-          placeholder="version"
+          placeholder="Version"
           value={policy.version}
           onChange={(e) => {
             setPolicy({ ...policy, version: e.target.value });
@@ -209,7 +209,7 @@ export function PoliciesPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Policy body ref"
           className={inputCls}
-          placeholder="body_ref"
+          placeholder="Body ref"
           value={policy.bodyRef}
           onChange={(e) => {
             setPolicy({ ...policy, bodyRef: e.target.value });

@@ -118,7 +118,7 @@ export function SupportDeskPanel({
           {detail.isError && <ErrorBox error={detail.error} />}
           {detail.isSuccess && (
             <>
-              <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+              <h3 className="mb-1 text-xs font-semibold text-neutral-500">
                 Notes — ticket #{selected}
               </h3>
               {detail.data.notes.length === 0 ? (
@@ -172,7 +172,7 @@ export function SupportDeskPanel({
       )}
 
       <div className="mt-3 border-t border-neutral-800 pt-3">
-        <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+        <h3 className="mb-1 text-xs font-semibold text-neutral-500">
           Complaint register
         </h3>
         {complaints.isError && <ErrorBox error={complaints.error} />}

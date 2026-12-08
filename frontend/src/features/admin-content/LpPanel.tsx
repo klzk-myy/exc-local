@@ -84,7 +84,7 @@ export function LpPanel({ adminApi }: { adminApi: BoundAdminApi }) {
           <input
             aria-label="LP id"
             className={inputCls}
-            placeholder="lp_id"
+            placeholder="Lp id"
             value={lpId}
             onChange={(e) => setLpId(e.target.value)}
           />

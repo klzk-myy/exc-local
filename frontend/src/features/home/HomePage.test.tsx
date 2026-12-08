@@ -52,7 +52,7 @@ describe('HomePage', () => {
     });
     renderHome();
     expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
-    expect(screen.getByTestId('ws-state')).toHaveTextContent('DISCONNECTED');
+    expect(screen.getByTestId('ws-state')).toHaveTextContent('Disconnected');
     await waitFor(() => expect(screen.getByTestId('server-time')).toHaveTextContent('2023-11-14T'));
   });
 

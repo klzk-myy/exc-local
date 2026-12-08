@@ -144,7 +144,7 @@ describe('AnnouncementsPanel', () => {
     await waitFor(() => {
       expect(screen.getByText('Maint window')).toBeInTheDocument();
     });
-    expect(screen.getByText('INCIDENT')).toBeInTheDocument();
+    expect(screen.getByText('Incident')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Dismiss announcement Maint window/ }));
     expect(screen.queryByText('Maint window')).not.toBeInTheDocument();
     expect(window.localStorage.getItem('exc.dismissed-announcements.v1')).toContain('"1"');

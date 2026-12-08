@@ -137,7 +137,7 @@ describe('FundingOpsPage', () => {
       });
     });
     await waitFor(() => expect(within(dep).getByText('#77')).toBeInTheDocument());
-    expect(within(dep).getAllByText('PENDING REVIEW').length).toBeGreaterThanOrEqual(1);
+    expect(within(dep).getAllByText('Pending review').length).toBeGreaterThanOrEqual(1);
     expect(within(dep).getByText(/VELOCITY/)).toBeInTheDocument();
   });
 

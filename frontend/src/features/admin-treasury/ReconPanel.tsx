@@ -217,7 +217,7 @@ export function ReconPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         </div>
       ) : null}
 
-      <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-neutral-400">
+      <h3 className="mb-1 mt-4 text-xs font-semibold text-neutral-400">
         PB give-up reconciliation
       </h3>
       <div className="mb-2 flex items-end gap-2">

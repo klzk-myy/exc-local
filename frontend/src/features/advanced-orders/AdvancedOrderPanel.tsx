@@ -29,7 +29,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'rea
 
 import { apiClient, wsClient } from '@/app/runtime';
 import { useWsStatus, type WsClient } from '@/lib/ws';
-import {
+import { humanToken,
   ErrorBox,
   Field,
   Modal,
@@ -70,6 +70,7 @@ import {
   TRIGGER_SOURCES,
   EMPTY_FORM,
   type FieldErrors,
+  type DerivativeForm,
   type OrderFormState,
   type OrderKind,
   type Tif,
@@ -107,6 +108,187 @@ type Side = 'BUY' | 'SELL';
 interface SideSlice {
   price: string;
   quantity: string;
+}
+
+/** Non-SPOT instrument classes — the Contract fieldset renders only for
+ * these (spec §5.4 per-class param matrix). */
+const DERIVATIVE_CLASSES: ReadonlySet<string> = new Set([
+  'FORWARD',
+  'SWAP',
+  'NDF',
+  'OPTION',
+]);
+
+/** §15.7 NDF fixing-source tokens — central-bank rates first, then the
+ * vendor/EMTA fallbacks. */
+const NDF_FIXING_SOURCES = ['BCB', 'CBT', 'EMTA', 'CENTRAL_BANK', 'VENDOR'] as const;
+
+/** Contract-term inputs for derivative-class instruments — date fields
+ * for dated classes, full option terms for OPTION. Values live on
+ * form.derivative and merge into the POST /orders body per class. */
+function DerivativeFields({
+  form,
+  patch,
+  showErr,
+  touch,
+}: {
+  form: OrderFormState;
+  patch: (p: Partial<OrderFormState>) => void;
+  showErr: (k: string) => string | undefined;
+  touch: (k: string) => () => void;
+}) {
+  const d = form.derivative;
+  const setD = (p: Partial<DerivativeForm>) => patch({ derivative: { ...d, ...p } });
+  const it = useInstrument(form.symbol || undefined)?.instrumentType ?? '';
+  const dateField = (key: 'valueDate' | 'nearDate' | 'farDate', label: string) => (
+    <Field label={label} error={showErr(key) ?? null} required>
+      {(id, describedBy, invalid) => (
+        <input
+          id={id}
+          type="date"
+          value={d[key]}
+          onChange={(e) => setD({ [key]: e.target.value })}
+          onBlur={touch(key)}
+          aria-invalid={invalid}
+          aria-describedby={describedBy}
+          className={inputCls}
+        />
+      )}
+    </Field>
+  );
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      {(it === 'FORWARD' || it === 'NDF') && dateField('valueDate', 'Value date')}
+      {it === 'SWAP' && (
+        <>
+          {dateField('nearDate', 'Near-leg date')}
+          {dateField('farDate', 'Far-leg date')}
+        </>
+      )}
+      {it === 'NDF' && (
+        <Field label="Fixing source" error={showErr('fixingSource') ?? null} required>
+          {(id, describedBy, invalid) => (
+            <select
+              id={id}
+              value={d.fixingSource}
+              onChange={(e) => setD({ fixingSource: e.target.value })}
+              onBlur={touch('fixingSource')}
+              aria-invalid={invalid}
+              aria-describedby={describedBy}
+              className={selectCls}
+            >
+              <option value="">Select source…</option>
+              {NDF_FIXING_SOURCES.map((s) => (
+                <option key={s} value={s}>
+                  {humanToken(s)}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+      )}
+      {it === 'OPTION' && (
+        <>
+          <Field label="Strike" error={showErr('strike') ?? null} required>
+            {(id, describedBy, invalid) => (
+              <input
+                id={id}
+                inputMode="decimal"
+                value={d.strike}
+                onChange={(e) => setD({ strike: e.target.value })}
+                onBlur={touch('strike')}
+                placeholder="1.10000"
+                aria-invalid={invalid}
+                aria-describedby={describedBy}
+                className={inputCls}
+              />
+            )}
+          </Field>
+          <Field label="Option type" required>
+            {(id) => (
+              <select
+                id={id}
+                value={d.optionType}
+                onChange={(e) => setD({ optionType: e.target.value as DerivativeForm['optionType'] })}
+                className={selectCls}
+              >
+                {(['CALL', 'PUT', 'BINARY'] as const).map((t) => (
+                  <option key={t} value={t}>
+                    {humanToken(t)}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <Field label="Exercise style" required>
+            {(id) => (
+              <select
+                id={id}
+                value={d.exerciseStyle}
+                onChange={(e) =>
+                  setD({ exerciseStyle: e.target.value as DerivativeForm['exerciseStyle'] })
+                }
+                className={selectCls}
+              >
+                {(['EUROPEAN', 'AMERICAN'] as const).map((t) => (
+                  <option key={t} value={t}>
+                    {humanToken(t)}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <Field label="Expiry (UTC)" error={showErr('expiry') ?? null} required>
+            {(id, describedBy, invalid) => (
+              <input
+                id={id}
+                type="datetime-local"
+                value={d.expiry}
+                onChange={(e) => setD({ expiry: e.target.value })}
+                onBlur={touch('expiry')}
+                aria-invalid={invalid}
+                aria-describedby={describedBy}
+                className={inputCls}
+              />
+            )}
+          </Field>
+          <Field label="Premium" error={showErr('premium') ?? null} required>
+            {(id, describedBy, invalid) => (
+              <input
+                id={id}
+                inputMode="decimal"
+                value={d.premium}
+                onChange={(e) => setD({ premium: e.target.value })}
+                onBlur={touch('premium')}
+                placeholder="1200.00"
+                aria-invalid={invalid}
+                aria-describedby={describedBy}
+                className={inputCls}
+              />
+            )}
+          </Field>
+          <Field label="Premium currency" required={d.optionType === 'BINARY'}>
+            {(id) => (
+              <select
+                id={id}
+                value={d.premiumCurrency}
+                onChange={(e) =>
+                  setD({ premiumCurrency: e.target.value as DerivativeForm['premiumCurrency'] })
+                }
+                className={selectCls}
+              >
+                {(['QUOTE', 'SETTLEMENT'] as const).map((t) => (
+                  <option key={t} value={t}>
+                    {humanToken(t)}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        </>
+      )}
+    </div>
+  );
 }
 
 export function AdvancedOrderPanel({
@@ -184,7 +366,7 @@ export function AdvancedOrderPanel({
 
   const submit = useMutation({
     mutationFn: async (f: OrderFormState) => {
-      const built = buildOrderPayload(f);
+      const built = buildOrderPayload(f, instrument?.instrumentType);
       if (Object.keys(built.errors).length > 0) {
         throw new Error('invalid form');
       }
@@ -263,11 +445,12 @@ export function AdvancedOrderPanel({
 
   // One builder run per column keeps each column's inline errors
   // independent (typing a bad price in Buy never flags Sell).
+  const iType = instrument?.instrumentType;
   const builtByColumn: Record<Side, ReturnType<typeof buildOrderPayload>> = {
-    BUY: buildOrderPayload(sideForm('BUY')),
-    SELL: buildOrderPayload(sideForm('SELL')),
+    BUY: buildOrderPayload(sideForm('BUY'), iType),
+    SELL: buildOrderPayload(sideForm('SELL'), iType),
   };
-  const built = buildOrderPayload(form); // OCO single-column path
+  const built = buildOrderPayload(form, iType); // OCO single-column path
   // Shared-field errors (stop trigger, iceberg slice, bracket legs, GTD,
   // symbol) merge both columns — a side-dependent rule like "buy bracket:
   // SL below TP" must surface even when only the Sell column trips it.
@@ -453,7 +636,7 @@ export function AdvancedOrderPanel({
             className={`rounded px-2 py-0.5 text-xs ${ws.orderEntryEnabled ? 'bg-emerald-500/15 text-emerald-400' : 'bg-red-500/15 text-red-400'}`}
             role="status"
           >
-            {ws.orderEntryEnabled ? 'order entry live' : `order entry locked (${ws.state})`}
+            {ws.orderEntryEnabled ? 'order entry live' : `order entry locked (${humanToken(ws.state)})`}
           </span>
         </div>
       </div>
@@ -522,6 +705,17 @@ export function AdvancedOrderPanel({
           )}
         </Field>
       </div>
+
+      {/* Phase-22 derivative contract terms — only on derivative-class
+          instruments (spec §5.4 per-class matrix; server enforces). */}
+      {DERIVATIVE_CLASSES.has(instrument?.instrumentType ?? '') && (
+        <fieldset className="mb-3 rounded border border-sky-900/60 p-2">
+          <legend className="px-1 text-[11px] font-medium uppercase tracking-wide text-sky-400">
+            {humanToken(instrument?.instrumentType ?? '')} contract
+          </legend>
+          <DerivativeFields form={form} patch={patch} showErr={showErr} touch={touch} />
+        </fieldset>
+      )}
 
       {/* OCO stays single-column — its legs encode both prices and the
           side applies to the pair as a unit. */}

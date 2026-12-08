@@ -65,7 +65,7 @@ export default function SettingsPage() {
               aria-selected={tab === t.id}
               className={`rounded px-3 py-1.5 text-sm ${
                 tab === t.id
-                  ? 'bg-sky-600 font-medium text-white'
+                  ? 'bg-sky-700 font-medium text-white'
                   : 'border border-neutral-700 text-neutral-300 hover:bg-neutral-800'
               }`}
               onClick={() => {

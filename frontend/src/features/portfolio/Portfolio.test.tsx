@@ -280,6 +280,6 @@ describe('Portfolio', () => {
     act(() => {
       h.clock.advance(4_000); // >3s silence → stale flag + monitor notify
     });
-    await waitFor(() => expect(screen.getByText('STALE MARKS')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Stale marks')).toBeInTheDocument());
   });
 });

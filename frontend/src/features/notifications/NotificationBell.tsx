@@ -39,7 +39,7 @@ export function NotificationBell() {
       {unread > 0 ? (
         <span
           data-testid="notif-badge"
-          className="absolute -right-0.5 -top-0.5 rounded-full bg-sky-600 px-1 text-[10px] font-semibold text-white"
+          className="absolute -right-0.5 -top-0.5 rounded-full bg-sky-700 px-1 text-xs font-semibold text-white"
         >
           {unread > 99 ? '99+' : unread}
         </span>

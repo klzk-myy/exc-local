@@ -204,7 +204,7 @@ describe('FinancePage', () => {
     renderApp(<FinancePage />);
     const user = userEvent.setup();
     const promos = await waitFor(() => region('Fee promos'));
-    await waitFor(() => expect(within(promos).getByText('PENDING APPROVAL')).toBeInTheDocument());
+    await waitFor(() => expect(within(promos).getByText('Pending approval')).toBeInTheDocument());
     await user.click(within(promos).getByRole('button', { name: 'Approve (4-eyes)' }));
     await waitFor(() => {
       const post = calls.find(
@@ -243,7 +243,7 @@ describe('FinancePage', () => {
     renderApp(<FinancePage />);
     const user = userEvent.setup();
     const tax = await waitFor(() => region('Tax reporting'));
-    await waitFor(() => expect(within(tax).getByText('APPROVED')).toBeInTheDocument());
+    await waitFor(() => expect(within(tax).getByText('Approved')).toBeInTheDocument());
     await user.type(within(tax).getByLabelText('Submission ref for run 9'), 'HMRC-2026-001');
     await user.click(within(tax).getByRole('button', { name: 'Submit' }));
     await waitFor(() => {

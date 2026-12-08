@@ -8,7 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import type { BoundAdminApi } from '@/lib/env';
 import { fetchSupportTickets } from '@/lib/admin/api';
-import { cardCls, tableCls, tdCls, thCls, ErrorBox, StatusBadge } from '@/lib/ui';
+import { cardCls, tableCls, tdCls, thCls, ErrorBox, StatusBadge, formatTs } from '@/lib/ui';
 import { AccessDeniedCard } from './RequireAdmin';
 import { isAccessDenied } from './adminRole';
 
@@ -70,7 +70,7 @@ export function SupportQueuePanel({ adminApi }: { adminApi: BoundAdminApi }) {
                     {t.slaBreached ? (
                       <span className="text-red-400">breached</span>
                     ) : (
-                      (t.slaDueAt ?? '—')
+                      (formatTs(t.slaDueAt))
                     )}
                   </td>
                 </tr>

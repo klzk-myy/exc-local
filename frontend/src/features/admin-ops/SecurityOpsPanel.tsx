@@ -184,7 +184,7 @@ export function SecurityOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
       <div className="grid gap-4 md:grid-cols-2">
         <div>
           <div className="mb-2 flex items-end gap-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+            <h3 className="text-xs font-semibold text-neutral-500">
               VDP disclosures
             </h3>
             <label className={labelCls}>
@@ -381,7 +381,7 @@ export function SecurityOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         </div>
 
         <div>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+          <h3 className="mb-2 text-xs font-semibold text-neutral-500">
             Secrets inventory
           </h3>
           {secrets.isPending && <p className={hintTextCls}>Loading…</p>}

@@ -164,7 +164,7 @@ export function ConfirmModal({
                 setTyped(e.target.value);
               }}
               autoComplete="off"
-              className="w-full rounded border border-neutral-700 bg-neutral-950 px-3 py-1.5 text-sm text-neutral-100 outline-none focus:border-red-600"
+              className="w-full rounded border border-neutral-700 bg-neutral-950 px-3 py-1.5 text-sm text-neutral-100 focus:outline-none focus:ring-1 focus:ring-red-600 focus:border-red-600"
             />
           </div>
         )}

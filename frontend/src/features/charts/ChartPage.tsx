@@ -4,21 +4,30 @@
  * rather than inflating the page chunk (budget gate, Task 10.3.1).
  * Interval selector covers the canonical 13 timeframes (§24 #264).
  */
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 
 import { KLINE_INTERVALS, type KlineInterval } from '@/lib/market/channels';
+import { apiSymbol } from '@/lib/trading/fx';
 
 const TradingChart = lazy(() => import('./TradingChart'));
 
 export default function ChartPage() {
   const { symbol = 'EUR/USD' } = useParams();
   const [interval, setInterval] = useState<KlineInterval>('1h');
+  const [chartH, setChartH] = useState(() =>
+    typeof window === 'undefined' ? 480 : Math.max(420, window.innerHeight - 220),
+  );
+  useEffect(() => {
+    const onResize = () => setChartH(Math.max(420, window.innerHeight - 220));
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   return (
-    <div className="mx-auto max-w-5xl p-4">
+    <div className="p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-sm font-semibold text-neutral-200">
-          {symbol} <span className="text-neutral-500">candlestick</span>
+          {apiSymbol(symbol)} <span className="text-neutral-500">candlestick</span>
         </h1>
         <div className="flex flex-wrap gap-1" role="group" aria-label="Timeframe">
           {KLINE_INTERVALS.map((tf) => (
@@ -48,7 +57,7 @@ export default function ChartPage() {
           </div>
         }
       >
-        <TradingChart symbol={symbol} interval={interval} height={360} />
+        <TradingChart symbol={symbol} interval={interval} height={chartH} />
       </Suspense>
     </div>
   );

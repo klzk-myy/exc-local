@@ -9,6 +9,7 @@
  */
 import { apiClient } from '@/app/runtime';
 import type { ApiClient } from '@/lib/api';
+import { apiSymbol } from '@/lib/trading/fx';
 
 import {
   parseBalanceList,
@@ -54,7 +55,7 @@ export async function fetchBookSnapshot(
   api: Api = apiClient,
 ): Promise<BookSnapshot | null> {
   return parseBookSnapshot(
-    await api.get(`/book/${encodeURIComponent(symbol)}`, { query: { depth } }),
+    await api.get(`/book/${encodeURIComponent(apiSymbol(symbol))}`, { query: { depth } }),
   );
 }
 
@@ -119,6 +120,23 @@ export interface SubmitOrderBody {
   stp_mode?: string;
   /** Phase-16 TRAILING_STOP params ride algo_params (migration 038). */
   algo_params?: Record<string, unknown>;
+  // ---- Phase-22 Task 22.3.9 derivative params (spec §5.4, migration
+  // 039). Required per instrument class — the server rejects foreign
+  // fields rather than dropping them. ----
+  /** FORWARD + NDF delivery/fixing date, civil date `YYYY-MM-DD`. */
+  value_date?: string;
+  /** SWAP leg dates — atomic pair, far strictly after near. */
+  near_leg_value_date?: string;
+  far_leg_value_date?: string;
+  /** NDF fixing source token (spec §15.7 — e.g. BCB, CBT, EMTA). */
+  ndf_fixing_source?: string;
+  /** OPTION contract terms. */
+  strike?: string;
+  option_type?: 'CALL' | 'PUT' | 'BINARY';
+  exercise_style?: 'EUROPEAN' | 'AMERICAN';
+  expiry_at?: string; // RFC3339
+  premium?: string;
+  premium_currency?: 'QUOTE' | 'SETTLEMENT';
 }
 
 export interface OrderAck {

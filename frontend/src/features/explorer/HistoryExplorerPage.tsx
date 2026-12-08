@@ -7,6 +7,7 @@
  * delayed, degraded}) — a free-tier 15-minute-delayed tape is labeled,
  * never passed off as realtime.
  */
+import { formatTs } from '@/lib/ui';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
@@ -64,17 +65,17 @@ function MetaBadges({ meta }: { meta: AccessMeta | undefined }) {
   return (
     <span className="inline-flex gap-1 align-middle" role="status">
       {meta.access_tier !== undefined ? (
-        <span className="rounded bg-neutral-700/60 px-1.5 py-0.5 text-[10px] text-neutral-300">
+        <span className="rounded bg-neutral-700/60 px-1.5 py-0.5 text-xs text-neutral-300">
           tier {meta.access_tier}
         </span>
       ) : null}
       {meta.delayed === true ? (
-        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-400">
+        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-400">
           delayed tape
         </span>
       ) : null}
       {meta.degraded === true ? (
-        <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-[10px] text-red-400">
+        <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-xs text-red-400">
           tier resolution degraded
         </span>
       ) : null}
@@ -84,9 +85,9 @@ function MetaBadges({ meta }: { meta: AccessMeta | undefined }) {
 
 const fmtTs = (iso?: string, ms?: number) =>
   iso !== undefined && iso !== ''
-    ? new Date(iso).toLocaleString('en-US', { hour12: false })
+    ? formatTs(iso)
     : ms !== undefined
-      ? new Date(ms).toLocaleString('en-US', { hour12: false })
+      ? formatTs(ms)
       : '—';
 
 function TapeTable({ rows }: { rows: TapeRow[] }) {
@@ -214,7 +215,7 @@ function SwapTable({ rows }: { rows: SwapRateRow[] }) {
             <td className={`${tdCls} font-mono`}>
               {r.effective_date ?? '—'}
               {r.triple === true ? (
-                <span className="ml-1 rounded bg-sky-500/15 px-1 text-[10px] text-sky-300">×3</span>
+                <span className="ml-1 rounded bg-sky-500/15 px-1 text-xs text-sky-300">×3</span>
               ) : null}
             </td>
             <td className={`${tdCls} font-mono`}>{r.symbol ?? '—'}</td>

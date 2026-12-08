@@ -44,7 +44,7 @@ export function KycDeskPanel({
     <section className={cardCls} aria-label="KYC desk">
       <h2 className="mb-2 text-sm font-medium text-neutral-400">KYC desk</h2>
 
-      <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+      <h3 className="mb-1 text-xs font-semibold text-neutral-500">
         Pending submissions
       </h3>
       {pending.isError && <ErrorBox error={pending.error} />}
@@ -65,7 +65,7 @@ export function KycDeskPanel({
           </ul>
         ))}
 
-      <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+      <h3 className="mb-1 text-xs font-semibold text-neutral-500">
         Tax self-certifications
       </h3>
       {certs.isError && <ErrorBox error={certs.error} />}

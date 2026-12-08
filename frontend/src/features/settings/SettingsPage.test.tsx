@@ -61,7 +61,12 @@ describe('SettingsPage', () => {
     renderSettings();
     const user = userEvent.setup();
     await user.click(screen.getByRole('tab', { name: 'Security' }));
-    expect((await screen.findAllByText('Change password')).length).toBeGreaterThan(0);
+    // SecurityPanel is lazy-loaded — wait for the tab state first, then
+    // give the chunk import more than the default 1s findBy window.
+    await screen.findByRole('tab', { name: 'Security', selected: true });
+    expect(
+      (await screen.findAllByText('Change password', {}, { timeout: 10_000 })).length,
+    ).toBeGreaterThan(0);
   });
 });
 

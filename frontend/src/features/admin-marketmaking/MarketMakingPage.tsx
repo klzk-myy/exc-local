@@ -7,7 +7,7 @@
  * Route: /admin/market-making.
  */
 import { apiClient } from '@/app/runtime';
-import { EnvPill, EnvSwitcher, EnvWatermark, useBoundAdminApi } from '@/lib/env';
+import { EnvSwitcher, EnvWatermark, useBoundAdminApi } from '@/lib/env';
 
 import { RequireAdmin } from '../admin/RequireAdmin';
 import { useAdminRole } from '../admin/adminRole';
@@ -41,7 +41,6 @@ function MarketMakingDashboard() {
               {role}
             </span>
           )}
-          <EnvPill />
         </div>
       </div>
       <div className="grid gap-4">

@@ -66,8 +66,8 @@ describe('InstrumentsPanel', () => {
     const calls = renderPanel({});
     await waitFor(() => expect(screen.getByText('EURUSD')).toBeInTheDocument());
     expect(screen.getByText('USDJPY')).toBeInTheDocument();
-    expect(screen.getByTestId('instrument-row-EURUSD')).toHaveTextContent('DRAFT');
-    expect(screen.getByTestId('instrument-row-USDJPY')).toHaveTextContent('ACTIVE');
+    expect(screen.getByTestId('instrument-row-EURUSD')).toHaveTextContent('Draft');
+    expect(screen.getByTestId('instrument-row-USDJPY')).toHaveTextContent('Active');
     const listCall = calls.find((c) => c.url.includes('/admin/instruments'));
     expect(new Headers(listCall?.init?.headers).get('X-Admin-Env')).toBe('dev');
   });

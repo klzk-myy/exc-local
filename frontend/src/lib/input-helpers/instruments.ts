@@ -168,3 +168,25 @@ export function useInstruments(): {
 export function metaFor(index: InstrumentIndex, symbol: string): InstrumentMeta | undefined {
   return index.get(symbol.toUpperCase());
 }
+
+/** Product-class display names — the venue's instrument_type enum,
+ * ordered the way a trader scans them (spot first, dated, then options). */
+export const PRODUCT_CLASS_LABEL: Record<string, string> = {
+  SPOT: 'Spot',
+  FORWARD: 'Forwards',
+  SWAP: 'Swaps',
+  NDF: 'NDFs',
+  OPTION: 'Options',
+};
+
+/** Render a stored symbol for humans. Spot pairs keep `BASE/QUOTE`;
+ * compact derivative symbols (`EURUSDFWD`, canonical form — the wire
+ * strips separators) expand to `EUR/USD FWD` so the product tag reads
+ * like a market suffix rather than part of the pair. */
+export function displaySymbol(symbol: string, instrumentType?: string): string {
+  if (symbol.includes('/') || symbol.length <= 6) return symbol;
+  const pair = `${symbol.slice(0, 3)}/${symbol.slice(3, 6)}`;
+  const suffix = symbol.slice(6);
+  const tag = suffix !== '' ? ` ${suffix}` : ` ${(instrumentType ?? '').slice(0, 3)}`;
+  return `${pair}${tag}`;
+}

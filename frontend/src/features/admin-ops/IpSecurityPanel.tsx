@@ -4,6 +4,7 @@
  * pardon (strike reset), allowlist exemptions, and the ban audit tail.
  * The escalation ladder (2min → 30min → 24h) is displayed per row.
  */
+import { formatTs } from '@/lib/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
@@ -28,7 +29,7 @@ import { AccessDeniedCard } from '../admin/RequireAdmin';
 import { isAccessDenied } from '../admin/adminRole';
 import { allowlistIp, banIp, fetchIpBanAudit, fetchIpBans, unallowlistIp, unbanIp } from './api';
 
-const fmtMs = (ms: number): string => (ms > 0 ? new Date(ms).toLocaleString() : '—');
+const fmtMs = (ms: number): string => (ms > 0 ? formatTs(ms) : '—');
 
 export function IpSecurityPanel({ adminApi }: { adminApi: BoundAdminApi }) {
   const qc = useQueryClient();

@@ -8,7 +8,7 @@ import { Portfolio } from './Portfolio';
 
 export default function PortfolioPage() {
   return (
-    <div className="mx-auto max-w-5xl p-4">
+    <div className="mx-auto max-w-7xl p-4">
       <h1 className="mb-4 text-2xl font-semibold">Portfolio</h1>
       <RequireAuth>
         <Portfolio />

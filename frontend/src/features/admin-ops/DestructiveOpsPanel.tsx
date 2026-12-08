@@ -148,7 +148,7 @@ export function DestructiveOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Mass cancel */}
         <div>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+          <h3 className="mb-2 text-xs font-semibold text-neutral-500">
             Mass cancel (cross-account)
           </h3>
           <div className="grid grid-cols-2 gap-2">
@@ -215,7 +215,7 @@ export function DestructiveOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
 
         {/* Manual liquidation */}
         <div>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+          <h3 className="mb-2 text-xs font-semibold text-neutral-500">
             Manual liquidation (four-eyes)
           </h3>
           <div className="grid grid-cols-2 gap-2">
@@ -288,7 +288,7 @@ export function DestructiveOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
 
         {/* Cache warm */}
         <div>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+          <h3 className="mb-2 text-xs font-semibold text-neutral-500">
             Cache warm
           </h3>
           <p className={hintTextCls}>
@@ -306,7 +306,7 @@ export function DestructiveOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
 
         {/* FIX session entitlement */}
         <div>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+          <h3 className="mb-2 text-xs font-semibold text-neutral-500">
             FIX session entitlement
           </h3>
           <div className="grid grid-cols-2 gap-2">

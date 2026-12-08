@@ -214,7 +214,7 @@ export function LiveTape() {
         </div>
       </dl>
 
-      <h3 className="mt-4 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+      <h3 className="mt-4 text-xs font-semibold text-neutral-500">
         Trade &amp; liquidation tape
       </h3>
       {rows.length === 0 ? (

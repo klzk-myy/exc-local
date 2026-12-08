@@ -265,7 +265,7 @@ export function DoraPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Release pack id"
           className={inputCls}
-          placeholder="pack_id"
+          placeholder="Pack id"
           value={release.id}
           onChange={(e) => {
             setRelease({ ...release, id: e.target.value });
@@ -274,7 +274,7 @@ export function DoraPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Release approver"
           className={inputCls}
-          placeholder="approver_id"
+          placeholder="Approver id"
           value={release.approver}
           onChange={(e) => {
             setRelease({ ...release, approver: e.target.value });
@@ -283,7 +283,7 @@ export function DoraPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Release reason"
           className={inputCls}
-          placeholder="reason"
+          placeholder="Reason"
           value={release.reason}
           onChange={(e) => {
             setRelease({ ...release, reason: e.target.value });
@@ -308,7 +308,7 @@ export function DoraPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Campaign label"
           className={inputCls}
-          placeholder="label"
+          placeholder="Label"
           value={recert.label}
           onChange={(e) => {
             setRecert({ ...recert, label: e.target.value });
@@ -336,7 +336,7 @@ export function DoraPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Report campaign id"
           className={inputCls}
-          placeholder="campaign_id"
+          placeholder="Campaign id"
           value={recertId}
           onChange={(e) => {
             setRecertId(e.target.value);
@@ -366,7 +366,7 @@ export function DoraPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Decision campaign id"
           className={inputCls}
-          placeholder="campaign_id"
+          placeholder="Campaign id"
           value={decision.campaignId}
           onChange={(e) => {
             setDecision({ ...decision, campaignId: e.target.value });
@@ -375,7 +375,7 @@ export function DoraPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Decision binding id"
           className={inputCls}
-          placeholder="binding_id"
+          placeholder="Binding id"
           value={decision.bindingId}
           onChange={(e) => {
             setDecision({ ...decision, bindingId: e.target.value });
@@ -395,7 +395,7 @@ export function DoraPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Decision note"
           className={inputCls}
-          placeholder="note"
+          placeholder="Note"
           value={decision.note}
           onChange={(e) => {
             setDecision({ ...decision, note: e.target.value });
@@ -574,7 +574,7 @@ export function DoraPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Review provider id"
           className={inputCls}
-          placeholder="provider_id"
+          placeholder="Provider id"
           value={ictReview.id}
           onChange={(e) => {
             setIctReview({ ...ictReview, id: e.target.value });
@@ -597,7 +597,7 @@ export function DoraPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Review outcome"
           className={inputCls}
-          placeholder="outcome"
+          placeholder="Outcome"
           value={ictReview.outcome}
           onChange={(e) => {
             setIctReview({ ...ictReview, outcome: e.target.value });
@@ -606,7 +606,7 @@ export function DoraPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Review evidence ref"
           className={inputCls}
-          placeholder="evidence_ref"
+          placeholder="Evidence ref"
           value={ictReview.evidenceRef}
           onChange={(e) => {
             setIctReview({ ...ictReview, evidenceRef: e.target.value });

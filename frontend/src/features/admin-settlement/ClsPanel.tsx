@@ -132,7 +132,7 @@ export function ClsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Instruction ref"
           className={inputCls}
-          placeholder="instruction_ref (auto)"
+          placeholder="Instruction ref (auto)"
           value={submit.ref}
           onChange={(e) => {
             setSubmit({ ...submit, ref: e.target.value });
@@ -141,7 +141,7 @@ export function ClsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Counterparty account"
           className={inputCls}
-          placeholder="counterparty_account_id"
+          placeholder="Counterparty account id"
           value={submit.cpAccountId}
           onChange={(e) => {
             setSubmit({ ...submit, cpAccountId: e.target.value });
@@ -150,7 +150,7 @@ export function ClsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Member BIC"
           className={inputCls}
-          placeholder="member_bic"
+          placeholder="Member BIC"
           value={submit.memberBic}
           onChange={(e) => {
             setSubmit({ ...submit, memberBic: e.target.value });
@@ -172,7 +172,7 @@ export function ClsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Value date"
           className={inputCls}
-          placeholder="value_date YYYY-MM-DD"
+          placeholder="Value date YYYY-MM-DD"
           value={submit.valueDate}
           onChange={(e) => {
             setSubmit({ ...submit, valueDate: e.target.value });
@@ -181,7 +181,7 @@ export function ClsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Buy currency"
           className={inputCls}
-          placeholder="buy_ccy"
+          placeholder="Buy currency"
           value={submit.buyCcy}
           onChange={(e) => {
             setSubmit({ ...submit, buyCcy: e.target.value });
@@ -190,7 +190,7 @@ export function ClsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Buy amount"
           className={inputCls}
-          placeholder="buy_amount"
+          placeholder="Buy amount"
           value={submit.buyAmt}
           onChange={(e) => {
             setSubmit({ ...submit, buyAmt: e.target.value });
@@ -199,7 +199,7 @@ export function ClsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Sell currency"
           className={inputCls}
-          placeholder="sell_ccy"
+          placeholder="Sell currency"
           value={submit.sellCcy}
           onChange={(e) => {
             setSubmit({ ...submit, sellCcy: e.target.value });
@@ -208,7 +208,7 @@ export function ClsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Sell amount"
           className={inputCls}
-          placeholder="sell_amount"
+          placeholder="Sell amount"
           value={submit.sellAmt}
           onChange={(e) => {
             setSubmit({ ...submit, sellAmt: e.target.value });
@@ -284,7 +284,7 @@ export function ClsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             <input
               aria-label="Amend buy amount"
               className={inputCls}
-              placeholder="buy_amount"
+              placeholder="Buy amount"
               value={amend.buyAmt}
               onChange={(e) => {
                 setAmend({ ...amend, buyAmt: e.target.value });
@@ -293,7 +293,7 @@ export function ClsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             <input
               aria-label="Amend sell amount"
               className={inputCls}
-              placeholder="sell_amount"
+              placeholder="Sell amount"
               value={amend.sellAmt}
               onChange={(e) => {
                 setAmend({ ...amend, sellAmt: e.target.value });
@@ -302,7 +302,7 @@ export function ClsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             <input
               aria-label="Amend value date"
               className={inputCls}
-              placeholder="value_date"
+              placeholder="Value date"
               value={amend.valueDate}
               onChange={(e) => {
                 setAmend({ ...amend, valueDate: e.target.value });
@@ -344,7 +344,7 @@ export function ClsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             <input
               aria-label="Member ref"
               className={inputCls}
-              placeholder="member_ref"
+              placeholder="Member ref"
               value={memberRef}
               onChange={(e) => {
                 setMemberRef(e.target.value);

@@ -39,7 +39,7 @@ function PositioningCard({ symbol }: { symbol: string }) {
         {q.data?.delayed === true ? (
           <span
             role="status"
-            className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-400"
+            className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-400"
           >
             delayed {q.data.delay_ms ?? 0}ms
           </span>

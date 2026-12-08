@@ -1,113 +1,120 @@
 /*
- * Light-theme overrides, scoped to the workspace subtree
- * (`.ws-root[data-theme='light']`). Tailwind classes in this codebase are
- * hardcoded neutral-* utilities; remapping them inside the workspace root
- * gives Task 10.3.14's light theme without touching shared CSS — the file
- * ships inside the lazy workspace chunk.
+ * Light-theme overrides, applied wherever `data-theme='light'` sits —
+ * AppShell's root carries it, so the toggle themes the whole app
+ * (sidebar, banner, pages), not just the workspace subtree it started
+ * in. Tailwind classes here are hardcoded neutral-* utilities; remapping
+ * them gives Task 10.3.14's light theme without touching shared CSS.
+ * Loaded globally via index.css.
  */
-.ws-root[data-theme='light'] {
+[data-theme='light'] {
   background-color: #f5f5f4;
   color: #1c1917;
 }
-.ws-root[data-theme='light'] .bg-neutral-900 {
+[data-theme='light'] .bg-neutral-900 {
   background-color: #ffffff;
 }
-.ws-root[data-theme='light'] .bg-neutral-950 {
+[data-theme='light'] .bg-neutral-950 {
   background-color: #f5f5f4;
 }
-.ws-root[data-theme='light'] .bg-neutral-800 {
+[data-theme='light'] .bg-neutral-800 {
   background-color: #e7e5e4;
 }
-.ws-root[data-theme='light'] .border-neutral-800,
-.ws-root[data-theme='light'] .border-neutral-800\/60,
-.ws-root[data-theme='light'] .border-neutral-700 {
+[data-theme='light'] .border-neutral-800,
+[data-theme='light'] .border-neutral-800\/60,
+[data-theme='light'] .border-neutral-700 {
   border-color: #d6d3d1;
 }
-.ws-root[data-theme='light'] .text-neutral-100,
-.ws-root[data-theme='light'] .text-neutral-200,
-.ws-root[data-theme='light'] .text-neutral-300 {
+[data-theme='light'] .text-neutral-100,
+[data-theme='light'] .text-neutral-200,
+[data-theme='light'] .text-neutral-300 {
   color: #1c1917;
 }
-.ws-root[data-theme='light'] .text-neutral-400,
-.ws-root[data-theme='light'] .text-neutral-500 {
+[data-theme='light'] .text-neutral-400,
+[data-theme='light'] .text-neutral-500 {
   color: #57534e;
 }
-.ws-root[data-theme='light'] .text-neutral-600 {
+[data-theme='light'] .text-neutral-600 {
   color: #78716c;
 }
-.ws-root[data-theme='light'] input,
-.ws-root[data-theme='light'] select,
-.ws-root[data-theme='light'] textarea {
+[data-theme='light'] input,
+[data-theme='light'] select,
+[data-theme='light'] textarea {
   background-color: #ffffff;
   color: #1c1917;
 }
 /* Accent family — the dark palette's *-400 signal colors fail AA on
  * white; remap to the *-700 counterparts (≥4.5:1 on #ffffff). */
-.ws-root[data-theme='light'] .text-emerald-300,
-.ws-root[data-theme='light'] .text-emerald-400 {
+[data-theme='light'] .text-emerald-300,
+[data-theme='light'] .text-emerald-400 {
   color: #047857;
 }
-.ws-root[data-theme='light'] .text-red-300,
-.ws-root[data-theme='light'] .text-red-400 {
+[data-theme='light'] .text-red-300,
+[data-theme='light'] .text-red-400 {
   color: #b91c1c;
 }
-.ws-root[data-theme='light'] .text-amber-300,
-.ws-root[data-theme='light'] .text-amber-400,
-.ws-root[data-theme='light'] .text-amber-500 {
+[data-theme='light'] .text-amber-300,
+[data-theme='light'] .text-amber-400,
+[data-theme='light'] .text-amber-500 {
   color: #b45309;
 }
-.ws-root[data-theme='light'] .text-sky-300,
-.ws-root[data-theme='light'] .text-sky-400 {
+[data-theme='light'] .text-sky-300,
+[data-theme='light'] .text-sky-400 {
   color: #0369a1;
 }
-.ws-root[data-theme='light'] .border-sky-400,
-.ws-root[data-theme='light'] .border-sky-500 {
+[data-theme='light'] .border-sky-400,
+[data-theme='light'] .border-sky-500 {
   border-color: #0369a1;
 }
 /* banner convention: bg-*-950/30 + border-*-700/50 + text-*-300 — the
  * dark-tint fills collapse to near-invisible washed boxes on white;
  * rebuild them as light tints of the same accent. */
-.ws-root[data-theme='light'] .bg-amber-950\/30 {
+[data-theme='light'] .bg-amber-950\/30 {
   background-color: rgb(180 83 9 / 0.1);
 }
-.ws-root[data-theme='light'] .bg-emerald-950\/30 {
+[data-theme='light'] .bg-emerald-950\/30 {
   background-color: rgb(4 120 87 / 0.1);
 }
-.ws-root[data-theme='light'] .hover\:bg-red-950\/40:hover {
+[data-theme='light'] .hover\:bg-red-950\/40:hover {
   background-color: rgb(185 28 28 / 0.08);
 }
-.ws-root[data-theme='light'] .border-amber-700\/50 {
+[data-theme='light'] .border-amber-700\/50 {
   border-color: rgb(180 83 9 / 0.35);
 }
-.ws-root[data-theme='light'] .border-emerald-700\/50 {
+[data-theme='light'] .border-emerald-700\/50 {
   border-color: rgb(4 120 87 / 0.35);
 }
-.ws-root[data-theme='light'] .border-red-800 {
+[data-theme='light'] .border-red-800 {
   border-color: rgb(185 28 28 / 0.35);
 }
-.ws-root[data-theme='light'] .border-sky-600 {
+[data-theme='light'] .border-sky-600 {
   border-color: #0369a1;
 }
-.ws-root[data-theme='light'] .bg-sky-600\/20 {
+[data-theme='light'] .bg-sky-600\/20 {
   background-color: rgb(3 105 161 / 0.1);
 }
 /* accent fills carry white text — deepen one step to hold AA */
-.ws-root[data-theme='light'] .bg-emerald-600 {
+[data-theme='light'] .bg-emerald-600 {
   background-color: #047857;
 }
-.ws-root[data-theme='light'] .bg-red-600 {
+[data-theme='light'] .bg-red-600 {
   background-color: #b91c1c;
 }
-.ws-root[data-theme='light'] .bg-sky-600 {
+[data-theme='light'] .bg-sky-600 {
   background-color: #0369a1;
 }
-.ws-root[data-theme='light'] .bg-amber-500\/15 {
+[data-theme='light'] .bg-amber-500\/15 {
   background-color: rgb(180 83 9 / 0.12);
 }
-.ws-root[data-theme='light'] .ring-sky-500 {
+[data-theme='light'] .ring-sky-500 {
   --tw-ring-color: #0284c7;
 }
-.ws-root[data-theme='light'] .bg-neutral-700,
-.ws-root[data-theme='light'] .bg-neutral-700\/60 {
+[data-theme='light'] .bg-neutral-700,
+[data-theme='light'] .bg-neutral-700\/60 {
   background-color: rgb(214 211 209 / 0.8);
+}
+/* bg-neutral-700 remaps light under this theme — flip any white label on
+   it (selected toggles) so it doesn't land white-on-light. */
+[data-theme='light'] .bg-neutral-700.text-white,
+[data-theme='light'] .bg-neutral-700 .text-white {
+  color: #1c1917;
 }

@@ -231,7 +231,7 @@ function BestExecCard() {
                         {kind === 'rts27' ? (r.quarter_start ?? '—').slice(0, 10) : (r.year ?? '—')}
                       </button>
                       {r.zero_activity === true ? (
-                        <span className="ml-1 rounded bg-neutral-700/60 px-1 text-[10px] text-neutral-400">
+                        <span className="ml-1 rounded bg-neutral-700/60 px-1 text-xs text-neutral-400">
                           zero activity
                         </span>
                       ) : null}

@@ -155,7 +155,7 @@ export function ExceptionsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
               <input
                 aria-label="Resolution notes"
                 className={inputCls}
-                placeholder="notes"
+                placeholder="Notes"
                 value={resolveForm.notes}
                 onChange={(e) => {
                   setResolveForm({ ...resolveForm, notes: e.target.value });
@@ -169,7 +169,7 @@ export function ExceptionsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         </div>
       ) : null}
 
-      <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-neutral-400">
+      <h3 className="mb-1 mt-4 text-xs font-semibold text-neutral-400">
         Correspondent confirmation intake (MT900/MT910)
       </h3>
       <form
@@ -194,7 +194,7 @@ export function ExceptionsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Confirmation reference"
           className={inputCls}
-          placeholder="reference"
+          placeholder="Reference"
           value={conf.reference}
           onChange={(e) => {
             setConf({ ...conf, reference: e.target.value });
@@ -203,7 +203,7 @@ export function ExceptionsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Related reference"
           className={inputCls}
-          placeholder="related_reference"
+          placeholder="Related reference"
           value={conf.relatedRef}
           onChange={(e) => {
             setConf({ ...conf, relatedRef: e.target.value });
@@ -212,7 +212,7 @@ export function ExceptionsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Confirmation currency"
           className={inputCls}
-          placeholder="currency"
+          placeholder="Currency"
           value={conf.currency}
           onChange={(e) => {
             setConf({ ...conf, currency: e.target.value });
@@ -221,7 +221,7 @@ export function ExceptionsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Confirmation amount"
           className={inputCls}
-          placeholder="amount"
+          placeholder="Amount"
           value={conf.amount}
           onChange={(e) => {
             setConf({ ...conf, amount: e.target.value });
@@ -230,7 +230,7 @@ export function ExceptionsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Confirmation value date"
           className={inputCls}
-          placeholder="value_date"
+          placeholder="Value date"
           value={conf.valueDate}
           onChange={(e) => {
             setConf({ ...conf, valueDate: e.target.value });
@@ -239,7 +239,7 @@ export function ExceptionsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Nostro IBAN"
           className={inputCls}
-          placeholder="nostro_iban"
+          placeholder="Nostro iban"
           value={conf.nostroIban}
           onChange={(e) => {
             setConf({ ...conf, nostroIban: e.target.value });

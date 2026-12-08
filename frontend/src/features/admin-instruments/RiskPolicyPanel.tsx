@@ -125,7 +125,7 @@ export function RiskPolicyPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Change reason"
           className={inputCls}
-          placeholder="reason"
+          placeholder="Reason"
           value={mpc.reason}
           onChange={(e) => {
             setMpc({ ...mpc, reason: e.target.value });
@@ -179,7 +179,7 @@ export function RiskPolicyPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Entity code"
           className={inputCls}
-          placeholder="entity_code"
+          placeholder="Entity code"
           value={lev.entityCode}
           onChange={(e) => {
             setLev({ ...lev, entityCode: e.target.value });
@@ -212,7 +212,7 @@ export function RiskPolicyPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Max leverage"
           className={inputCls}
-          placeholder="max_leverage"
+          placeholder="Max leverage"
           value={lev.maxLeverage}
           onChange={(e) => {
             setLev({ ...lev, maxLeverage: e.target.value });
@@ -230,7 +230,7 @@ export function RiskPolicyPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Policy reason"
           className={inputCls}
-          placeholder="reason"
+          placeholder="Reason"
           value={lev.reason}
           onChange={(e) => {
             setLev({ ...lev, reason: e.target.value });

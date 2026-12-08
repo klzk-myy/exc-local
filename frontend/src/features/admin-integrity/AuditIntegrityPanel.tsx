@@ -144,7 +144,7 @@ function ChainVerify({ adminApi }: { adminApi: BoundAdminApi }) {
   };
   return (
     <div>
-      <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+      <h3 className="mb-1 text-xs font-semibold text-neutral-500">
         Chain verification
       </h3>
       <p className={hintTextCls}>

@@ -73,7 +73,7 @@ export default function RegisterPage() {
 
   if (verificationSent) {
     return (
-      <div className="mx-auto flex min-h-[70vh] max-w-md flex-col justify-center p-6">
+      <div className="mx-auto flex min-h-[80vh] max-w-md flex-col justify-center p-6 pb-16">
         <div className={cardCls} role="status">
           <h1 className="mb-2 text-xl font-semibold">Verify your email</h1>
           <p className="mb-4 text-sm text-neutral-300">
@@ -101,7 +101,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="mx-auto flex min-h-[70vh] max-w-md flex-col justify-center p-6">
+    <div className="mx-auto flex min-h-[80vh] max-w-md flex-col justify-center p-6 pb-16">
       <div className={cardCls}>
         <h1 className="mb-4 text-xl font-semibold">Create your account</h1>
         <ErrorBox

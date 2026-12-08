@@ -534,7 +534,7 @@ export default function DelegationPanel() {
           <input
             aria-label="threshold_currency"
             className={inputCls}
-            placeholder="threshold_currency"
+            placeholder="Threshold currency"
             value={policy.thresholdCcy}
             onChange={(e) => setPolicy({ ...policy, thresholdCcy: e.target.value })}
           />
@@ -544,7 +544,7 @@ export default function DelegationPanel() {
           <input
             aria-label="expires_in_seconds"
             className={inputCls}
-            placeholder="expires_in_seconds"
+            placeholder="Expires in seconds"
             value={policy.expiresIn}
             onChange={(e) => setPolicy({ ...policy, expiresIn: e.target.value })}
           />

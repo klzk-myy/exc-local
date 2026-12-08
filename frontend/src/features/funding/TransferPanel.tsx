@@ -6,6 +6,7 @@
  *   GET  /account/sub-accounts — the destination/source family members
  *   GET  /account/balances — live available for the selected currency
  */
+import { formatTs } from '@/lib/ui';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -257,7 +258,7 @@ export default function TransferPanel() {
             <tbody>
               {(history.data?.data ?? []).map((t) => (
                 <tr key={t.id}>
-                  <td className={tdCls}>{new Date(t.created_at).toLocaleString()}</td>
+                  <td className={tdCls}>{formatTs(t.created_at)}</td>
                   <td className={tdCls}>
                     {t.from_account_id} → {t.to_account_id}
                   </td>

@@ -251,7 +251,7 @@ export function OrdersTable({ openOnly }: { openOnly: boolean }) {
       <FilterBar onApply={setFilter} />
 
       {orders.length === 0 ? (
-        <p className="text-sm text-neutral-500">No orders match.</p>
+        <p className="text-sm text-neutral-500">No orders match — widen the filters or place an order.</p>
       ) : (
         <div className="relative overflow-x-auto" tabIndex={0}>
           <table className={tableCls}>

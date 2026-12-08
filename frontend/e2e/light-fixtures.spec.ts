@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
-import { TAKER, uiLogin } from './support';
+import { RESIL, uiLogin } from './support';
 
 test('light theme: market-order banner + lite-switch affordance', async ({ page }) => {
-  await uiLogin(page, TAKER.email, TAKER.password);
+  await uiLogin(page, RESIL.email, RESIL.password);
   await page.evaluate(() => {
     localStorage.setItem('exc.ui-mode.v1', JSON.stringify({ state: { mode: 'pro' }, version: 0 }));
     localStorage.setItem('exc.theme.v1', JSON.stringify({ state: { theme: 'light' }, version: 0 }));

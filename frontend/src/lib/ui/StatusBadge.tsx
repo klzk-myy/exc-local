@@ -3,6 +3,8 @@
  * KYC states, ticket statuses, review tiers). Unknown values render
  * neutral — never crash on a new enum member (forward-compatible).
  */
+import { humanToken } from './humanize';
+
 const TONE: Record<string, string> = {
   // generic positive / negative / pending
   PENDING: 'bg-amber-500/20 text-amber-400',
@@ -34,9 +36,10 @@ const TONE: Record<string, string> = {
 
 export function StatusBadge({ value }: { value: string }) {
   const tone = TONE[value] ?? 'bg-neutral-700/40 text-neutral-300';
+  const label = humanToken(value);
   return (
-    <span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${tone}`}>
-      {value.replaceAll('_', ' ')}
+    <span className={`inline-block whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium ${tone}`}>
+      {label}
     </span>
   );
 }

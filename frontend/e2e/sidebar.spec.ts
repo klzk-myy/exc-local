@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { TAKER, uiLogin, watchErrors } from './support';
+import { RESIL, seedSession, watchErrors } from './support';
 
 /**
  * Sidebar link smoke test — reuses the nav items the AppShell renders.
@@ -31,14 +31,17 @@ const KNOWN_PATHS = [
   { label: 'Webhooks', path: '/webhooks' },
   { label: 'Support', path: '/support' },
   // The Admin section is role-filtered (AppShell renders it only for
-  // venue-admin sessions) — the T1 taker fixture correctly never sees it.
+  // venue-admin sessions) — a standard fixture correctly never sees it.
 ];
 
 test.describe('sidebar links', () => {
   // Every nav route sits behind the auth guard — without a session the
-  // app redirects to /login, so the suite signs in once per test.
+  // app redirects to /login, so the suite signs in once per test. RESIL
+  // (not ORDERS): six spec files share ORDERS, exhausting its session
+  // cap and rate bucket under parallel workers (observed 429 on
+  // /orders?limit=200 from the Workspace nav fetch).
   test.beforeEach(async ({ page }) => {
-    await uiLogin(page, TAKER.email, TAKER.password);
+    await seedSession(page, RESIL.email, RESIL.password);
   });
 
   test('every known nav path renders without errors', async ({ page }) => {
@@ -67,6 +70,7 @@ test.describe('sidebar links', () => {
 
   test('sidebar DOM contains all expected nav links', async ({ page }) => {
     await page.goto('/');
+    await expandAllNavSections(page);
 
     const nav = page.getByRole('navigation', { name: 'Primary' });
     await expect(nav).toBeVisible();
@@ -82,6 +86,7 @@ test.describe('sidebar links', () => {
     const consoleErrors = watchErrors(page);
 
     await page.goto('/');
+    await expandAllNavSections(page);
     const nav = page.getByRole('navigation', { name: 'Primary' });
 
     for (const { label, path } of KNOWN_PATHS) {
@@ -95,4 +100,15 @@ test.describe('sidebar links', () => {
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Open every collapsed section dropdown in the sidebar. */
+async function expandAllNavSections(page: import('@playwright/test').Page) {
+  const nav = page.getByRole('navigation', { name: 'Primary' });
+  // Re-query each pass — every toggle click re-renders the nav, so a
+  // snapshotted `.all()` list detaches on the first expansion.
+  const collapsed = nav.locator('button[aria-expanded="false"]').first();
+  while (await collapsed.count() > 0) {
+    await collapsed.click();
+  }
 }

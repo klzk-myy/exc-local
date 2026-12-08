@@ -83,7 +83,43 @@ export interface OrderFormState {
   bracketStop: string;
   bracketTarget: string;
   ocoLimit: string;
+  /** Phase-22 derivative contract terms — used only on derivative-class
+   * instruments (spec §5.4; SPOT rejects these server-side). */
+  derivative: DerivativeForm;
 }
+
+/** Dated/option contract fields, raw input strings — the payload builder
+ * applies the per-class contract (validateDerivativeParams mirror). */
+export interface DerivativeForm {
+  /** FORWARD + NDF delivery/fixing date — date input `YYYY-MM-DD`. */
+  valueDate: string;
+  /** SWAP legs — atomic pair. */
+  nearDate: string;
+  farDate: string;
+  /** NDF fixing source (spec §15.7). */
+  fixingSource: string;
+  /** OPTION terms. */
+  strike: string;
+  optionType: 'CALL' | 'PUT' | 'BINARY';
+  exerciseStyle: 'EUROPEAN' | 'AMERICAN';
+  /** datetime-local input value (UTC). */
+  expiry: string;
+  premium: string;
+  premiumCurrency: 'QUOTE' | 'SETTLEMENT';
+}
+
+export const EMPTY_DERIVATIVE: DerivativeForm = {
+  valueDate: '',
+  nearDate: '',
+  farDate: '',
+  fixingSource: '',
+  strike: '',
+  optionType: 'CALL',
+  exerciseStyle: 'EUROPEAN',
+  expiry: '',
+  premium: '',
+  premiumCurrency: 'QUOTE',
+};
 
 export const EMPTY_FORM: OrderFormState = {
   symbol: '',
@@ -103,6 +139,7 @@ export const EMPTY_FORM: OrderFormState = {
   bracketStop: '',
   bracketTarget: '',
   ocoLimit: '',
+  derivative: EMPTY_DERIVATIVE,
 };
 
 export type FieldErrors = Record<string, string>;
@@ -135,13 +172,80 @@ function positive(field: string, raw: string, label: string, errors: FieldErrors
  * `errors` non-empty when the payload can't be built — callers surface
  * them per-field.
  */
-export function buildOrderPayload(form: OrderFormState): {
+/** Phase-22 derivative params — merges the per-class contract fields
+ * onto an /orders body, mirroring the server's per-instrument-class
+ * matrix (FORWARD:value_date · SWAP:near+far · NDF:value_date+fixing
+ * source · OPTION:strike/type/style/expiry/premium). `instrumentType`
+ * comes from the instruments query; undefined/SPOT means no merge. */
+function mergeDerivativeParams(
+  body: SubmitOrderBody,
+  d: DerivativeForm,
+  instrumentType: string | undefined,
+  errors: FieldErrors,
+): void {
+  const it = (instrumentType ?? 'SPOT').toUpperCase();
+  if (it === 'SPOT' || it === '') return;
+  const needDate = (field: keyof DerivativeForm, label: string): string | undefined => {
+    const v = d[field];
+    if (typeof v === 'string' && v.trim() !== '') return v;
+    errors[field] = `${label} is required for ${it} instruments`;
+    return undefined;
+  };
+  switch (it) {
+    case 'FORWARD':
+      body.value_date = needDate('valueDate', 'Value date');
+      break;
+    case 'SWAP': {
+      const near = needDate('nearDate', 'Near-leg value date');
+      const far = needDate('farDate', 'Far-leg value date');
+      if (near !== undefined && far !== undefined && far <= near) {
+        errors['farDate'] = 'Far-leg date must be after the near-leg date';
+      }
+      body.near_leg_value_date = near;
+      body.far_leg_value_date = far;
+      break;
+    }
+    case 'NDF': {
+      body.value_date = needDate('valueDate', 'Value date');
+      body.ndf_fixing_source = needDate('fixingSource', 'Fixing source');
+      break;
+    }
+    case 'OPTION': {
+      const strike = positive('strike', d.strike, 'Strike', errors);
+      if (strike) body.strike = strike.toString();
+      const expiry = gtdToRfc3339(d.expiry);
+      if (expiry === undefined) {
+        errors['expiry'] = 'Expiry is required for OPTION instruments';
+      } else if (Date.parse(expiry) <= Date.now()) {
+        errors['expiry'] = 'Expiry must be in the future';
+      } else {
+        body.expiry_at = expiry;
+      }
+      const premium = positive('premium', d.premium, 'Premium', errors);
+      if (premium) body.premium = premium.toString();
+      body.option_type = d.optionType;
+      body.exercise_style = d.exerciseStyle;
+      if (d.optionType === 'BINARY' || d.premiumCurrency !== 'QUOTE') {
+        body.premium_currency = d.premiumCurrency;
+      }
+      break;
+    }
+  }
+}
+
+export function buildOrderPayload(
+  form: OrderFormState,
+  instrumentType?: string,
+): {
   endpoint: 'orders' | 'bracket' | 'oco' | 'algo';
   body?: SubmitOrderBody | BracketOrderBody | OcoOrderBody | AlgoOrderBody;
   errors: FieldErrors;
 } {
   const errors: FieldErrors = {};
-  if (splitPair(form.symbol) === null && !form.symbol.includes('/')) {
+  // Derivative symbols are compact (EURUSDFWD — CanonicalSymbol strips
+  // separators server-side), so a resolved instrumentType is proof of a
+  // valid selection; only unresolved non-pair strings are rejected.
+  if (splitPair(form.symbol) === null && !form.symbol.includes('/') && instrumentType === undefined) {
     errors['symbol'] = 'Select an instrument';
   }
   const qty = positive('quantity', form.quantity, 'Quantity', errors);
@@ -198,6 +302,7 @@ export function buildOrderPayload(form: OrderFormState): {
       if (form.triggerSource !== 'LAST_PRICE') {
         body.algo_params = { trigger_source: form.triggerSource };
       }
+      mergeDerivativeParams(body, form.derivative, instrumentType, errors);
       return { endpoint: 'orders', body, errors };
     }
     case 'TRAILING_STOP': {

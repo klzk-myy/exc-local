@@ -190,7 +190,7 @@ export function TaxReportingPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Report year"
           className={inputCls}
-          placeholder="report_year"
+          placeholder="Report year"
           value={form.reportYear}
           onChange={(e) => {
             setForm({ ...form, reportYear: e.target.value });
@@ -199,7 +199,7 @@ export function TaxReportingPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Jurisdiction"
           className={inputCls}
-          placeholder="jurisdiction"
+          placeholder="Jurisdiction"
           value={form.jurisdiction}
           onChange={(e) => {
             setForm({ ...form, jurisdiction: e.target.value });
@@ -301,7 +301,7 @@ function RunRow({
               <input
                 aria-label={`Submission ref for run ${run.id}`}
                 className={inputCls}
-                placeholder="submission_ref"
+                placeholder="Submission ref"
                 value={submitRef}
                 onChange={(e) => {
                   onSubmitRef(e.target.value);

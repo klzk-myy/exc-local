@@ -177,7 +177,7 @@ export function HelpTooltip({ help, id }: { help: FieldHelp; id?: string }) {
             btnRef.current?.focus();
           }
         }}
-        className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-neutral-600 text-[10px] text-neutral-400 hover:border-neutral-400 hover:text-neutral-200"
+        className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-neutral-600 text-xs text-neutral-400 hover:border-neutral-400 hover:text-neutral-200"
       >
         ?
       </button>

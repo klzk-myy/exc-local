@@ -20,13 +20,13 @@ export const textareaCls = `${inputCls} min-h-28`;
 export const cardCls = 'rounded-lg border border-neutral-800 bg-neutral-900 p-4';
 
 export const btnPrimary =
-  'rounded bg-sky-700 px-4 py-2 text-sm font-medium text-white hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50';
+  'whitespace-nowrap rounded bg-sky-700 px-4 py-2 text-sm font-medium text-white hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50';
 
 export const btnDanger =
-  'rounded bg-red-700 px-4 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50';
+  'whitespace-nowrap rounded bg-red-700 px-4 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50';
 
 export const btnGhost =
-  'rounded border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50';
+  'whitespace-nowrap rounded border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50';
 
 export const labelCls = 'mb-1 block text-sm font-medium text-neutral-300';
 

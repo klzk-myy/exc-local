@@ -154,11 +154,11 @@ describe('CompliancePage', () => {
     renderApp(<CompliancePage />);
     const user = userEvent.setup();
     const scr = await waitFor(() => region('Screening'));
-    await waitFor(() => expect(within(scr).getByText('OPEN')).toBeInTheDocument());
+    await waitFor(() => expect(within(scr).getByText('Open')).toBeInTheDocument());
     const scrForm = within(scr).getByRole('form', { name: 'Account screen' });
     await user.type(within(scrForm).getByLabelText('Account id'), '1001');
     await user.click(within(scrForm).getByRole('button', { name: 'Screen account' }));
-    await waitFor(() => expect(within(scr).getByText('SANCTIONS HIT')).toBeInTheDocument());
+    await waitFor(() => expect(within(scr).getByText('Sanctions hit')).toBeInTheDocument());
     const post = calls.find((c) => c.url.includes('/screening/accounts/1001'));
     expect(post?.method).toBe('POST');
   });
@@ -174,7 +174,7 @@ describe('CompliancePage', () => {
     renderApp(<CompliancePage />);
     const user = userEvent.setup();
     const tr = await waitFor(() => region('Travel rule'));
-    await waitFor(() => expect(within(tr).getByText('MISSING_INFO')).toBeInTheDocument());
+    await waitFor(() => expect(within(tr).getByText('Missing info')).toBeInTheDocument());
     expect(
       within(tr).getByText('beneficiary.name, beneficiary.account_number'),
     ).toBeInTheDocument();
@@ -238,7 +238,7 @@ describe('CompliancePage', () => {
     renderApp(<CompliancePage />);
     const user = userEvent.setup();
     const ed = await waitFor(() => region('Employee dealing'));
-    await waitFor(() => expect(within(ed).getByText('PENDING')).toBeInTheDocument());
+    await waitFor(() => expect(within(ed).getByText('Pending')).toBeInTheDocument());
     expect(within(ed).getByText('employee_dealing.decide')).toBeInTheDocument();
 
     await user.click(within(ed).getByRole('button', { name: 'Decide…' }));

@@ -29,7 +29,7 @@ function DelayBadge({ delayed, asOfMs }: { delayed?: boolean; asOfMs?: number })
   return (
     <span
       role="status"
-      className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-400"
+      className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-400"
     >
       5-min delayed
       {asOfMs !== undefined ? ` · as of ${new Date(asOfMs).toISOString().slice(11, 19)}` : ''}

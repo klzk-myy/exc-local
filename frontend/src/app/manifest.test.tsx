@@ -131,12 +131,12 @@ describe('shell + route rendering', () => {
     // The shell's WS client dialed our mock — drive it to AUTHENTICATED.
     // (Pill + dashboard card both render the state name → getAllByText.)
     expect(sockets).toHaveLength(1);
-    await waitFor(() => expect(screen.getAllByText('CONNECTING').length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText('Connecting').length).toBeGreaterThan(0));
     await act(async () => {
       sockets[0]!.open();
       await flush();
     });
-    await waitFor(() => expect(screen.getAllByText('AUTHENTICATED').length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText('Authenticated').length).toBeGreaterThan(0));
 
     // Close → Task 10.3.19 banner + locked order entry.
     act(() => {

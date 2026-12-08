@@ -137,7 +137,7 @@ export function ReconPanel({ adminApi }: { adminApi: BoundAdminApi }) {
 
       <div className="mt-3 grid gap-3 lg:grid-cols-3">
         <div>
-          <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+          <h3 className="mb-1 text-xs font-semibold text-neutral-500">
             Recent runs
           </h3>
           {runs.isError && <ErrorBox error={runs.error} />}
@@ -162,7 +162,7 @@ export function ReconPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             ))}
         </div>
         <div className="lg:col-span-2">
-          <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+          <h3 className="mb-1 text-xs font-semibold text-neutral-500">
             {selectedRun !== null ? `Findings — run #${selectedRun}` : 'Latest findings'}
           </h3>
           {drill.isError && <ErrorBox error={drill.error} />}

@@ -137,7 +137,7 @@ export function BackofficePanel({ adminApi }: { adminApi: BoundAdminApi }) {
 
       <div className="grid gap-4 md:grid-cols-2">
         <div>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+          <h3 className="mb-2 text-xs font-semibold text-neutral-500">
             Nostro statements
           </h3>
           <form
@@ -234,7 +234,7 @@ export function BackofficePanel({ adminApi }: { adminApi: BoundAdminApi }) {
         </div>
 
         <div>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+          <h3 className="mb-2 text-xs font-semibold text-neutral-500">
             SSI register
           </h3>
           <form
@@ -348,7 +348,7 @@ export function BackofficePanel({ adminApi }: { adminApi: BoundAdminApi }) {
             doRoute.mutate();
           }}
         >
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+          <h3 className="text-xs font-semibold text-neutral-500">
             Route inbound suspense
           </h3>
           {(
@@ -384,7 +384,7 @@ export function BackofficePanel({ adminApi }: { adminApi: BoundAdminApi }) {
             doResolve.mutate();
           }}
         >
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
+          <h3 className="text-xs font-semibold text-neutral-500">
             Resolve suspense (four-eyes)
           </h3>
           <label className={labelCls}>

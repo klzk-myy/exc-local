@@ -3,6 +3,7 @@
  * Cursor-paginated envelope {data, next_cursor, limit, total} with
  * server-side filters (type, currency, status, from, to).
  */
+import { formatTs } from '@/lib/ui';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -143,7 +144,7 @@ function ConvertCard() {
             {(history.data ?? []).map((c) => (
               <tr key={c.id}>
                 <td className={tdCls}>
-                  {c.created_at !== undefined ? new Date(c.created_at).toLocaleString() : '—'}
+                  {c.created_at !== undefined ? formatTs(c.created_at) : '—'}
                 </td>
                 <td className={tdCls}>
                   {c.amount_from} {c.from_currency}
@@ -277,7 +278,7 @@ export default function HistoryPanel() {
             <tbody>
               {rows.map((r) => (
                 <tr key={`${r.type}-${r.id}`}>
-                  <td className={tdCls}>{new Date(r.created_at).toLocaleString()}</td>
+                  <td className={tdCls}>{formatTs(r.created_at)}</td>
                   <td className={tdCls}>{r.type}</td>
                   <td className={tdCls}>
                     {r.amount} {r.currency}

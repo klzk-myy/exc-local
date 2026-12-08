@@ -93,7 +93,7 @@ export function EnvWatermark() {
   if (env !== 'production') return null;
   return (
     <div
-      className="sticky top-0 z-10 border-b border-red-800/60 bg-red-950/60 px-4 py-1 text-center text-xs font-semibold uppercase tracking-widest text-red-200"
+      className="sticky top-0 z-10 border-b border-red-800/60 bg-red-950/60 px-4 py-1 text-center text-xs font-semiboldst text-red-200"
       data-testid="prod-watermark"
       role="note"
     >

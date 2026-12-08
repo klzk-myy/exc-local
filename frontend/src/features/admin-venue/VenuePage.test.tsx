@@ -130,7 +130,7 @@ describe('VenuePage', () => {
     expect(region('Venue oversight')).toBeInTheDocument();
     expect(region('Venue assurance')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText('Alpha Liquidity LLC')).toBeInTheDocument());
-    await waitFor(() => expect(screen.getByText('BLOCKED')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Blocked')).toBeInTheDocument());
     for (const c of calls.filter((x) => x.url.includes('/admin/'))) {
       expect(new Headers(c.init?.headers).get('X-Admin-Env')).toBe('dev');
     }
@@ -294,7 +294,7 @@ describe('VenuePage', () => {
     renderApp(<VenuePage />);
     const user = userEvent.setup();
     const panel = await waitFor(() => region('Venue assurance'));
-    await waitFor(() => expect(within(panel).getByText('BLOCKED')).toBeInTheDocument());
+    await waitFor(() => expect(within(panel).getByText('Blocked')).toBeInTheDocument());
     const form = within(panel).getByRole('form', { name: 'Evidence prerequisite' });
     await user.selectOptions(within(form).getByLabelText('Prereq kind'), 'BOARD_CCO');
     await user.type(within(form).getByLabelText('Prereq evidenceRef'), 'board://minutes-2026-01');

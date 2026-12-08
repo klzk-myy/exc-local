@@ -10,14 +10,21 @@ import { useQuery } from '@tanstack/react-query';
 
 import { apiClient } from '@/app/runtime';
 import { ApiError } from '@/lib/api';
-import { ErrorBox, cardCls, tableCls, tdCls, thCls } from '@/lib/ui';
+import {formatTs, ErrorBox, cardCls, tableCls, tdCls, thCls} from '@/lib/ui';
 
 import { fetchIncidents, fetchMaintenance, fetchSessionStatus } from './api';
 
 const retryPublic = (n: number, e: unknown) => !(e instanceof ApiError && e.status < 500) && n < 2;
 
-const fmtTs = (iso?: string) =>
-  iso !== undefined && iso !== '' ? new Date(iso).toLocaleString('en-US', { hour12: false }) : '—';
+/** `PRE_CLOSE` → `Pre-close` — enum tokens humanized at display only. */
+const humanState = (s?: string) =>
+  s === undefined || s === '' ? undefined
+    : s.replaceAll('_', '-').toLowerCase().replace(/^./, (c) => c.toUpperCase());
+
+/** `8/8 shards OPEN` → `8/8 shards open`. */
+const humanCoverage = (s?: string) =>
+  s === undefined || s === '' ? undefined
+    : s.replace(/\bOPEN\b/, 'open').replace(/\bCLOSED\b/, 'closed');
 
 const SEV_STYLE: Record<string, string> = {
   critical: 'text-red-400',
@@ -43,25 +50,25 @@ function SessionCard() {
       ) : (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
           <dt className="text-neutral-500">State</dt>
-          <dd className="font-mono">{q.data.state ?? '—'}</dd>
+          <dd className="font-mono">{humanState(q.data.state) ?? '—'}</dd>
           <dt className="text-neutral-500">Market open</dt>
           <dd
             className={`font-mono ${q.data.market_open === true ? 'text-emerald-400' : 'text-neutral-300'}`}
           >
-            {q.data.market_open === true ? 'YES' : 'NO'}
+            {q.data.market_open === true ? 'Yes' : 'No'}
           </dd>
           <dt className="text-neutral-500">Shard coverage</dt>
           <dd className="font-mono">
-            {q.data.shard_coverage ?? '—'}
+            {humanCoverage(q.data.shard_coverage) ?? '—'}
             {q.data.consistent === false ? (
-              <span className="ml-1 rounded bg-amber-500/15 px-1 text-[10px] text-amber-400">
+              <span className="ml-1 rounded bg-amber-500/15 px-1 text-xs text-amber-400">
                 inconsistent
               </span>
             ) : null}
           </dd>
           <dt className="text-neutral-500">Next transition</dt>
           <dd className="font-mono">
-            {q.data.next_state ?? '—'} at {fmtTs(q.data.next_transition_at)}
+            {humanState(q.data.next_state) ?? '—'} at {formatTs(q.data.next_transition_at)}
           </dd>
           {(q.data.pending_effects ?? []).length > 0 ? (
             <>
@@ -108,8 +115,8 @@ function IncidentsCard() {
                 </span>
                 <span className="text-neutral-500">{i.status ?? ''}</span>
                 <span className="ml-auto font-mono text-neutral-500">
-                  {fmtTs(i.started_at)}
-                  {i.resolved_at !== undefined ? ` → ${fmtTs(i.resolved_at)}` : ''}
+                  {formatTs(i.started_at)}
+                  {i.resolved_at !== undefined ? ` → ${formatTs(i.resolved_at)}` : ''}
                 </span>
               </div>
               {i.summary !== undefined && i.summary !== '' ? (
@@ -180,8 +187,8 @@ function MaintenanceCard() {
                     {(w.symbols ?? []).length > 0 ? (w.symbols ?? []).join(', ') : '—'}
                   </td>
                   <td className={tdCls}>{w.status ?? '—'}</td>
-                  <td className={`${tdCls} font-mono`}>{fmtTs(w.starts_at)}</td>
-                  <td className={`${tdCls} font-mono`}>{fmtTs(w.ends_at)}</td>
+                  <td className={`${tdCls} font-mono`}>{formatTs(w.starts_at)}</td>
+                  <td className={`${tdCls} font-mono`}>{formatTs(w.ends_at)}</td>
                 </tr>
               ))}
             </tbody>

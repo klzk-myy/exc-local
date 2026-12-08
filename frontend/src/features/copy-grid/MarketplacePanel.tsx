@@ -12,6 +12,7 @@
  * nothing here duplicates it. There is no "my copy profiles" GET; the
  * author section renders only rows the session itself created/listed.
  */
+import { formatTs } from '@/lib/ui';
 import { Fragment, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -62,7 +63,7 @@ function StrategyDetailRows({ id }: { id: number }) {
           <tr key={r.run_id}>
             <td className={tdCls}>#{r.run_id}</td>
             <td className={tdCls}>
-              {r.scheduled_for !== undefined ? new Date(r.scheduled_for).toLocaleString() : '—'}
+              {r.scheduled_for !== undefined ? formatTs(r.scheduled_for) : '—'}
             </td>
             <td className={tdCls}>
               <StatusBadge value={r.status} />
@@ -176,7 +177,7 @@ function MyStrategies() {
                   </td>
                   <td className={tdCls}>{s.kind}</td>
                   <td className={tdCls}>
-                    {s.next_run_at !== undefined ? new Date(s.next_run_at).toLocaleString() : '—'}
+                    {s.next_run_at !== undefined ? formatTs(s.next_run_at) : '—'}
                   </td>
                   <td className={tdCls}>{s.run_count ?? 0}</td>
                   <td className={tdCls}>

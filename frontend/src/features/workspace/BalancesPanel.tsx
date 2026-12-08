@@ -39,7 +39,7 @@ export function BalancesPanel({ bare = false }: { bare?: boolean }) {
             {rows.length === 0 && balances.isSuccess && (
               <tr>
                 <td className={`${tdCls} text-neutral-500`} colSpan={4}>
-                  No balances on this account.
+                  No balances on this account — settled funds appear here.
                 </td>
               </tr>
             )}

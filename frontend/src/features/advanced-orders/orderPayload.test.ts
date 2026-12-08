@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { buildOrderPayload, gtdToRfc3339, EMPTY_FORM, type OrderFormState } from './orderPayload';
+import { buildOrderPayload, gtdToRfc3339, EMPTY_FORM, EMPTY_DERIVATIVE, type OrderFormState } from './orderPayload';
 import type {
   AlgoOrderBody,
   BracketOrderBody,
@@ -155,6 +155,107 @@ describe('buildOrderPayload — composite/algo kinds', () => {
     expect(Object.keys(b.errors).length).toBeGreaterThan(0);
     expect(b.errors['symbol']).toBeDefined();
     expect(b.errors['quantity']).toBeDefined();
+  });
+});
+
+describe('buildOrderPayload — derivative contract params', () => {
+  const derivForm = (d: Partial<OrderFormState['derivative']>) =>
+    form({ symbol: 'EURUSDFWD', kind: 'LIMIT', price: '1.1', derivative: { ...EMPTY_DERIVATIVE, ...d } });
+
+  it('FORWARD emits value_date and rejects compact symbols without a date', () => {
+    const b = buildOrderPayload(derivForm({ valueDate: '2026-12-15' }), 'FORWARD');
+    expect(b.errors).toEqual({});
+    expect((b.body as SubmitOrderBody).value_date).toBe('2026-12-15');
+
+    const missing = buildOrderPayload(derivForm({}), 'FORWARD');
+    expect(missing.errors['valueDate']).toContain('required');
+    expect((missing.body as SubmitOrderBody | undefined)?.value_date).toBeUndefined();
+  });
+
+  it('SWAP requires both legs with far after near', () => {
+    const ok = buildOrderPayload(
+      derivForm({ nearDate: '2026-11-20', farDate: '2026-12-20' }),
+      'SWAP',
+    );
+    expect(ok.errors).toEqual({});
+    const body = ok.body as SubmitOrderBody;
+    expect(body.near_leg_value_date).toBe('2026-11-20');
+    expect(body.far_leg_value_date).toBe('2026-12-20');
+
+    const inverted = buildOrderPayload(
+      derivForm({ nearDate: '2026-12-20', farDate: '2026-11-20' }),
+      'SWAP',
+    );
+    expect(inverted.errors['farDate']).toContain('after');
+  });
+
+  it('NDF emits value_date + fixing source', () => {
+    const b = buildOrderPayload(
+      derivForm({ valueDate: '2026-12-15', fixingSource: 'BCB' }),
+      'NDF',
+    );
+    expect(b.errors).toEqual({});
+    const body = b.body as SubmitOrderBody;
+    expect(body.value_date).toBe('2026-12-15');
+    expect(body.ndf_fixing_source).toBe('BCB');
+
+    const noFixing = buildOrderPayload(derivForm({ valueDate: '2026-12-15' }), 'NDF');
+    expect(noFixing.errors['fixingSource']).toContain('required');
+  });
+
+  it('OPTION emits the full contract set and validates per field', () => {
+    const ok = buildOrderPayload(
+      derivForm({
+        strike: '1.10',
+        optionType: 'CALL',
+        exerciseStyle: 'EUROPEAN',
+        expiry: '2999-12-15T10:00',
+        premium: '0.015',
+      }),
+      'OPTION',
+    );
+    expect(ok.errors).toEqual({});
+    const body = ok.body as SubmitOrderBody;
+    expect(body.strike).toBe('1.1');
+    expect(body.option_type).toBe('CALL');
+    expect(body.exercise_style).toBe('EUROPEAN');
+    expect(body.expiry_at).toBe('2999-12-15T10:00:00.000Z');
+    expect(body.premium).toBe('0.015');
+    expect(body.premium_currency).toBeUndefined(); // QUOTE default omits
+
+    const bare = buildOrderPayload(derivForm({}), 'OPTION');
+    expect(bare.errors['strike']).toBeDefined();
+    expect(bare.errors['expiry']).toBeDefined();
+    expect(bare.errors['premium']).toBeDefined();
+    // half-invalid input must never emit a partial contract
+    expect((bare.body as SubmitOrderBody | undefined)?.strike).toBeUndefined();
+    expect((bare.body as SubmitOrderBody | undefined)?.expiry_at).toBeUndefined();
+  });
+
+  it('BINARY options always emit premium_currency', () => {
+    const b = buildOrderPayload(
+      derivForm({
+        strike: '1.10',
+        optionType: 'BINARY',
+        expiry: '2999-12-15T10:00',
+        premium: '0.015',
+      }),
+      'OPTION',
+    );
+    expect((b.body as SubmitOrderBody).premium_currency).toBe('QUOTE');
+  });
+
+  it('SPOT and undefined instrumentType add no derivative fields', () => {
+    for (const it of ['SPOT', undefined]) {
+      const b = buildOrderPayload(
+        form({ symbol: 'EUR/USD', kind: 'LIMIT', price: '1.1' }),
+        it,
+      );
+      const body = b.body as SubmitOrderBody;
+      expect(body.value_date).toBeUndefined();
+      expect(body.strike).toBeUndefined();
+      expect(body.expiry_at).toBeUndefined();
+    }
   });
 });
 

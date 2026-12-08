@@ -22,7 +22,7 @@ import { Link } from 'react-router';
 import { apiClient } from '@/app/runtime';
 import type { ApiClient } from '@/lib/api';
 import { fetchOpsBoard, fetchOpsHealth, fetchSystemStatus } from '@/lib/admin/api';
-import { EnvSwitcher, EnvWatermark, EnvPill, useBoundAdminApi } from '@/lib/env';
+import { EnvSwitcher, EnvWatermark, useBoundAdminApi } from '@/lib/env';
 import { cardCls, tableCls, tdCls, thCls, ErrorBox, StatusBadge } from '@/lib/ui';
 import { AccessDeniedCard, RequireAdmin } from '@/features/admin/RequireAdmin';
 import { isAccessDenied, useAdminRole } from '@/features/admin/adminRole';
@@ -285,7 +285,6 @@ function OpsBoard({ systemApi }: { systemApi: ApiClient }) {
         <h1 className="text-2xl font-semibold">Ops board</h1>
         <div className="flex items-center gap-3">
           <EnvSwitcher />
-          <EnvPill />
         </div>
       </div>
       <div className="space-y-4">

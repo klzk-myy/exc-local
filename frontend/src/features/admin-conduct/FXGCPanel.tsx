@@ -166,7 +166,7 @@ export function FXGCPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Code version"
           className={inputCls}
-          placeholder="code_version"
+          placeholder="Code version"
           value={open.codeVersion}
           onChange={(e) => {
             setOpen({ ...open, codeVersion: e.target.value });
@@ -214,7 +214,7 @@ export function FXGCPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             <input
               aria-label="Evidence summary"
               className={inputCls}
-              placeholder="evidence_summary"
+              placeholder="Evidence summary"
               value={verdict.evidence}
               onChange={(e) => {
                 setVerdict({ ...verdict, evidence: e.target.value });

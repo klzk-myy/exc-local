@@ -44,7 +44,7 @@ import {
   ErrorBox,
   StatusBadge,
 } from '@/lib/ui';
-import { useNow } from '@/lib/ui';
+import { useNow, humanToken } from '@/lib/ui';
 
 import { observablePrice } from './wire';
 
@@ -234,13 +234,13 @@ export default function DiscoveryPage({
                       </button>
                     </td>
                     <td className={tdCls}>{i.symbol}</td>
-                    <td className={tdCls}>{i.instrumentType}</td>
+                    <td className={tdCls}>{humanToken(i.instrumentType)}</td>
                     <td className={tdCls}>
                       <StatusBadge value={i.status} />
                     </td>
                     <td className={tdCls}>{i.maxSpreadPips ?? '—'}</td>
                     <td className={tdCls}>{i.maxLeverage > 0 ? `${i.maxLeverage}×` : '—'}</td>
-                    <td className={tdCls}>{i.settlement}</td>
+                    <td className={tdCls}>{humanToken(i.settlement)}</td>
                   </tr>
                 ))}
                 {filtered.length === 0 && !instruments.isLoading && (
@@ -271,7 +271,7 @@ export default function DiscoveryPage({
         </div>
       </div>
       <p className="mt-4 text-xs text-neutral-600">
-        Live ticks update while the market-data socket is connected ({wsStatus.state}); alerts
+        Live ticks update while the market-data socket is connected ({humanToken(wsStatus.state)}); alerts
         evaluate locally — there is no server-side alerting service (see panel note).
       </p>
     </div>

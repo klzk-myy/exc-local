@@ -155,7 +155,7 @@ describe('SettlementPage', () => {
     const ex = await waitFor(() => region('Settlement exceptions'));
     await user.type(within(ex).getByLabelText('Exception id'), '5');
     await user.click(within(ex).getByRole('button', { name: 'Load' }));
-    await waitFor(() => expect(within(ex).getByText('MISSING SETTLEMENT')).toBeInTheDocument());
+    await waitFor(() => expect(within(ex).getByText('Missing settlement')).toBeInTheDocument());
     const rForm = within(ex).getByRole('form', { name: 'Resolve exception' });
     await user.selectOptions(within(rForm).getByLabelText('Resolution action'), 'REVERSE');
     await user.click(within(rForm).getByRole('button', { name: 'Submit for approval' }));
@@ -227,7 +227,7 @@ describe('SettlementPage', () => {
     });
     await waitFor(() => expect(within(al).getByText(/GRP-9/)).toBeInTheDocument());
     await user.click(within(al).getByRole('button', { name: 'Submit (lock)' }));
-    await waitFor(() => expect(within(al).getByText('SETTLEMENT LOCKED')).toBeInTheDocument());
+    await waitFor(() => expect(within(al).getByText('Settlement locked')).toBeInTheDocument());
   });
 
   it('opens a chargeback under four-eyes then resolves it', async () => {

@@ -5,6 +5,7 @@ export const nav: FeatureNavItem[] = [
     label: 'Instruments',
     to: '/admin/instrument-governance',
     section: 'Admin',
-    order: 9,
+    group: 'Market',
+    order: 20,
   },
 ];

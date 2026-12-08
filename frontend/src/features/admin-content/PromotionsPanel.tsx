@@ -360,7 +360,7 @@ export function PromotionsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
           <input
             aria-label="Slug"
             className={inputCls}
-            placeholder="slug"
+            placeholder="Slug"
             value={form.slug}
             onChange={(e) => setForm({ ...form, slug: e.target.value })}
           />
@@ -385,7 +385,7 @@ export function PromotionsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
           <input
             aria-label="Promo title"
             className={inputCls}
-            placeholder="title"
+            placeholder="Title"
             value={form.title}
             onChange={(e) => setForm({ ...form, title: e.target.value })}
           />
@@ -395,7 +395,7 @@ export function PromotionsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
           <input
             aria-label="body_ref"
             className={inputCls}
-            placeholder="body_ref"
+            placeholder="Body ref"
             value={form.bodyRef}
             onChange={(e) => setForm({ ...form, bodyRef: e.target.value })}
           />

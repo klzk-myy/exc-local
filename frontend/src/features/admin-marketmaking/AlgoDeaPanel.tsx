@@ -222,7 +222,7 @@ export function AlgoDeaPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Algo id"
           className={inputCls}
-          placeholder="algo_id"
+          placeholder="Algo id"
           value={certForm.algoId}
           onChange={(e) => {
             setCertForm({ ...certForm, algoId: e.target.value });
@@ -231,7 +231,7 @@ export function AlgoDeaPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Algo account"
           className={inputCls}
-          placeholder="account_id"
+          placeholder="Account id"
           value={certForm.accountId}
           onChange={(e) => {
             setCertForm({ ...certForm, accountId: e.target.value });
@@ -240,7 +240,7 @@ export function AlgoDeaPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Test evidence ref"
           className={inputCls}
-          placeholder="test_evidence_ref"
+          placeholder="Test evidence ref"
           value={certForm.testEvidenceRef}
           onChange={(e) => {
             setCertForm({ ...certForm, testEvidenceRef: e.target.value });
@@ -249,7 +249,7 @@ export function AlgoDeaPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Capacity assessment ref"
           className={inputCls}
-          placeholder="capacity_assessment_ref"
+          placeholder="Capacity assessment ref"
           value={certForm.capacityRef}
           onChange={(e) => {
             setCertForm({ ...certForm, capacityRef: e.target.value });
@@ -304,7 +304,7 @@ export function AlgoDeaPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Transition reason"
           className={inputCls}
-          placeholder="reason"
+          placeholder="Reason"
           value={transition.reason}
           onChange={(e) => {
             setTransition({ ...transition, reason: e.target.value });
@@ -329,7 +329,7 @@ export function AlgoDeaPanel({ adminApi }: { adminApi: BoundAdminApi }) {
           <input
             aria-label="DEA session lookup"
             className={inputCls}
-            placeholder="session_id"
+            placeholder="Session id"
             value={deaSession}
             onChange={(e) => {
               setDeaSession(e.target.value);
@@ -391,7 +391,7 @@ export function AlgoDeaPanel({ adminApi }: { adminApi: BoundAdminApi }) {
           <input
             aria-label="Suspend session id"
             className={inputCls}
-            placeholder="session_id"
+            placeholder="Session id"
             value={deaSuspend.sessionId}
             onChange={(e) => {
               setDeaSuspend({ ...deaSuspend, sessionId: e.target.value });
@@ -400,7 +400,7 @@ export function AlgoDeaPanel({ adminApi }: { adminApi: BoundAdminApi }) {
           <input
             aria-label="Suspend reason"
             className={inputCls}
-            placeholder="reason"
+            placeholder="Reason"
             value={deaSuspend.reason}
             onChange={(e) => {
               setDeaSuspend({ ...deaSuspend, reason: e.target.value });
@@ -452,7 +452,7 @@ export function AlgoDeaPanel({ adminApi }: { adminApi: BoundAdminApi }) {
           <input
             aria-label="Period year"
             className={inputCls}
-            placeholder="period_year"
+            placeholder="Period year"
             value={rts6Form.periodYear}
             onChange={(e) => {
               setRts6Form({ ...rts6Form, periodYear: e.target.value });
@@ -461,7 +461,7 @@ export function AlgoDeaPanel({ adminApi }: { adminApi: BoundAdminApi }) {
           <input
             aria-label="Document ref"
             className={inputCls}
-            placeholder="document_ref"
+            placeholder="Document ref"
             value={rts6Form.documentRef}
             onChange={(e) => {
               setRts6Form({ ...rts6Form, documentRef: e.target.value });

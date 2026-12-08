@@ -36,7 +36,7 @@ export default function VerifyEmailPage() {
   }, [urlToken, mut]);
 
   return (
-    <div className="mx-auto flex min-h-[70vh] max-w-md flex-col justify-center p-6">
+    <div className="mx-auto flex min-h-[80vh] max-w-md flex-col justify-center p-6 pb-16">
       <div className={cardCls}>
         <h1 className="mb-1 text-xl font-semibold">Verify your email</h1>
 

@@ -29,7 +29,7 @@ function Timeline({ status }: { status: string }) {
                 failedHere
                   ? 'bg-red-700/40 text-red-300'
                   : reached
-                    ? 'bg-sky-600 text-white'
+                    ? 'bg-sky-700 text-white'
                     : 'bg-neutral-800 text-neutral-500'
               }`}
               aria-current={!failedHere && !reached && i === 1 ? 'step' : undefined}

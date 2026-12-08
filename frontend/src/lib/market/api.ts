@@ -8,6 +8,7 @@ import type { ApiClient } from '@/lib/api';
 import { ApiError } from '@/lib/api';
 
 import type { KlineInterval } from './channels';
+import { apiSymbol } from '@/lib/trading/fx';
 import {
   parseBalancesResponse,
   parseBookSnapshot,
@@ -49,7 +50,7 @@ export async function fetchBook(
   symbol: string,
   depth = 20,
 ): Promise<BookSnapshotWire> {
-  const raw: unknown = await api.get(`/book/${encodeURIComponent(symbol)}`, {
+  const raw: unknown = await api.get(`/book/${encodeURIComponent(apiSymbol(symbol))}`, {
     query: { depth },
   });
   const snap = parseBookSnapshot(raw);
@@ -69,7 +70,7 @@ export interface KlinesQuery {
 /** GET /api/v1/klines/{symbol}?interval=…&limit=… — pre-materialized
  * fx_klines only (spec §10.3). `to` pages backwards via next_cursor. */
 export async function fetchKlines(api: ApiClient, q: KlinesQuery): Promise<KlinesResponse> {
-  const raw: unknown = await api.get(`/klines/${encodeURIComponent(q.symbol)}`, {
+  const raw: unknown = await api.get(`/klines/${encodeURIComponent(apiSymbol(q.symbol))}`, {
     query: { interval: q.interval, limit: q.limit ?? 500, from: q.fromMs, to: q.toMs },
   });
   const res = parseKlinesResponse(raw);

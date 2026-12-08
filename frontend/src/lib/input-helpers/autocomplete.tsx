@@ -158,7 +158,7 @@ export function Autocomplete<T>({
           }, 120);
         }}
         onKeyDown={onKey}
-        className="w-full rounded border border-neutral-700 bg-neutral-900 px-3 py-1.5 text-sm text-neutral-100 outline-none focus:border-sky-600 disabled:opacity-50"
+        className="w-full rounded border border-neutral-700 bg-neutral-900 px-3 py-1.5 text-sm text-neutral-100 focus:outline-none focus:ring-1 focus:ring-sky-600 focus:border-sky-600 disabled:opacity-50"
       />
       {open && items.length > 0 && (
         <ul

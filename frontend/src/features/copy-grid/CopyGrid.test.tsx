@@ -477,7 +477,7 @@ describe('MarketplacePanel', () => {
     await user.type(screen.getByLabelText(/Operation ID/), 'op-42');
     await user.click(screen.getByRole('button', { name: 'Look up' }));
     expect(await screen.findByText(/1\/2 filled/)).toBeInTheDocument();
-    expect(screen.getByText('FILLED')).toBeInTheDocument();
+    expect(screen.getAllByText('Filled').length).toBeGreaterThanOrEqual(2);
 
     await user.type(screen.getByLabelText(/Promotion ID/), '7');
     await user.click(screen.getByRole('button', { name: 'View' }));

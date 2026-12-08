@@ -225,7 +225,7 @@ export function ChargebacksPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Chargeback account"
           className={inputCls}
-          placeholder="account_id"
+          placeholder="Account id"
           value={form.accountId}
           onChange={(e) => {
             setForm({ ...form, accountId: e.target.value });
@@ -246,7 +246,7 @@ export function ChargebacksPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Chargeback amount"
           className={inputCls}
-          placeholder="amount"
+          placeholder="Amount"
           value={form.amount}
           onChange={(e) => {
             setForm({ ...form, amount: e.target.value });
@@ -255,7 +255,7 @@ export function ChargebacksPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Chargeback reason"
           className={inputCls}
-          placeholder="reason"
+          placeholder="Reason"
           value={form.reason}
           onChange={(e) => {
             setForm({ ...form, reason: e.target.value });
@@ -296,7 +296,7 @@ export function ChargebacksPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Resolve chargeback id"
           className={inputCls}
-          placeholder="chargeback_id"
+          placeholder="Chargeback id"
           value={resolveForm.id}
           onChange={(e) => {
             setResolveForm({ ...resolveForm, id: e.target.value });
@@ -316,7 +316,7 @@ export function ChargebacksPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Resolution note"
           className={inputCls}
-          placeholder="note"
+          placeholder="Note"
           value={resolveForm.note}
           onChange={(e) => {
             setResolveForm({ ...resolveForm, note: e.target.value });

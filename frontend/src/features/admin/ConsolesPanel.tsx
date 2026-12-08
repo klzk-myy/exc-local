@@ -4,6 +4,7 @@
  * compliance holds. All decisions are server-side role-gated; grants,
  * revokes and hold releases are dual-controlled (202 → pending).
  */
+import { formatTs } from '@/lib/ui';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -88,7 +89,8 @@ export function ConsolesPanel({ adminApi }: { adminApi: BoundAdminApi }) {
 }
 
 function PanelError({ err }: { err: unknown }) {
-  if (isAccessDenied(err)) return <AccessDeniedCard />;
+  if (isAccessDenied(err))
+    return <AccessDeniedCard detail="This console section requires a privileged admin role." />;
   return <ErrorBox error={err} />;
 }
 
@@ -162,7 +164,7 @@ function KycQueue({ adminApi }: { adminApi: BoundAdminApi }) {
                 <td className={tdCls}>{s.riskScore ?? '—'}</td>
                 <td className={tdCls}>
                   {s.slaDueAt
-                    ? new Date(s.slaDueAt).toLocaleString('en-US', { hour12: false })
+                    ? formatTs(s.slaDueAt)
                     : '—'}
                 </td>
                 <td className={tdCls}>
@@ -664,7 +666,7 @@ function Bindings({ adminApi }: { adminApi: BoundAdminApi }) {
                 </td>
                 <td className={tdCls}>
                   {b.expiresAt
-                    ? new Date(b.expiresAt).toLocaleString('en-US', { hour12: false })
+                    ? formatTs(b.expiresAt)
                     : '—'}
                 </td>
                 <td className={tdCls}>
@@ -871,7 +873,7 @@ function Holds({ adminApi }: { adminApi: BoundAdminApi }) {
                   {h.slaBreached ? (
                     <span className="text-red-400">BREACHED</span>
                   ) : h.slaDeadline ? (
-                    new Date(h.slaDeadline).toLocaleString('en-US', { hour12: false })
+                    formatTs(h.slaDeadline)
                   ) : (
                     '—'
                   )}

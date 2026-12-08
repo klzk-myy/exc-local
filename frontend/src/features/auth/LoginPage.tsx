@@ -86,7 +86,7 @@ export default function LoginPage() {
   });
 
   return (
-    <div className="mx-auto flex min-h-[70vh] max-w-md flex-col justify-center p-6">
+    <div className="mx-auto flex min-h-[80vh] max-w-md flex-col justify-center p-6 pb-16">
       <div className={cardCls}>
         <h1 className="mb-1 text-xl font-semibold">Sign in</h1>
         <p className="mb-4 text-xs text-neutral-500" data-testid="anti-phishing-slot">

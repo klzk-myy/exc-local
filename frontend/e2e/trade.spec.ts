@@ -1,6 +1,22 @@
-import { expect, request, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, request, test, type Page } from '@playwright/test';
 
-import { API, HARNESS_XFF, MAKER, TAKER, apiLogin, uiLogin } from './support';
+import {
+  API,
+  HARNESS_XFF,
+  MAKER,
+  SYMBOL,
+  SYMBOL_URL,
+  TAKER,
+  apiBalance,
+  apiLoginCached,
+  balancesCtx,
+  consentExecPolicy,
+  massCancel,
+  pageToken,
+  pollApiBalance,
+  uiLogin,
+  type Wallet,
+} from './support';
 
 /**
  * Wave-2 acceptance smoke path (Task 10.3.1): login → subscribe → place
@@ -26,108 +42,62 @@ import { API, HARNESS_XFF, MAKER, TAKER, apiLogin, uiLogin } from './support';
  * deterministic against a live (WAL-recovered) engine book.
  */
 
-const SYMBOL = 'EUR/USD';
-const SYMBOL_URL = `/trade/${encodeURIComponent(SYMBOL)}`;
-
 async function seedBook(): Promise<void> {
   // Clear the TAKER's resting orders on this symbol too — a stale taker bid
   // above the seed bid makes the sell leg self-match and STP cancels the
   // incoming order (observed: order cancelled ~1ms after accept, 0 fills).
-  const takerCtx = await request.newContext({
-    baseURL: API,
-    extraHTTPHeaders: {
-      Authorization: `Bearer ${await apiLogin(TAKER.email, TAKER.password)}`,
-      ...HARNESS_XFF,
-    },
-  });
-  const takerCancel = await takerCtx.delete(`/api/v1/orders?symbol=${encodeURIComponent(SYMBOL)}`);
-  expect(takerCancel.ok(), `taker mass cancel ${takerCancel.status()}`).toBeTruthy();
-  await takerCtx.dispose();
+  await massCancel(TAKER.email, TAKER.password);
+  await massCancel(MAKER.email, MAKER.password);
 
-  const token = await apiLogin(MAKER.email, MAKER.password);
+  const token = await apiLoginCached(MAKER.email, MAKER.password);
   const ctx = await request.newContext({
     baseURL: API,
     extraHTTPHeaders: { Authorization: `Bearer ${token}`, ...HARNESS_XFF },
   });
-  // Clear the maker's resting orders ON THIS SYMBOL, then rest both sides.
-  // The engine book is WAL-persistent — without this, leftover depth from
-  // prior runs makes level assertions non-deterministic. Must use the
-  // symbol-scoped endpoint (DELETE /orders?symbol=), NOT /orders/all: the
-  // all-instruments variant ignores ?symbol= and would try to cancel stale
-  // orders resting on shards with no running engine in the dev stack,
-  // timing out the whole seed (fail-closed GATEWAY_TIMEOUT_MATCHING_ENGINE).
-  const cancel = await ctx.delete(`/api/v1/orders?symbol=${encodeURIComponent(SYMBOL)}`);
-  expect(cancel.ok(), `mass cancel ${cancel.status()}`).toBeTruthy();
   for (const [side, price] of [
     ['BUY', '1.09990'],
     ['SELL', '1.10010'],
   ] as const) {
-    const res = await ctx.post('/api/v1/orders', {
-      data: {
-        symbol: SYMBOL,
-        side,
-        type: 'LIMIT',
-        price,
-        quantity: '1000',
-        time_in_force: 'GTC',
-      },
-    });
-    expect(res.ok(), `seed ${side} ${res.status()}: ${await res.text()}`).toBeTruthy();
-  }
-  await ctx.dispose();
-}
-
-interface Wallet {
-  free: number;
-  used: number;
-  total: number;
-}
-
-/** Bearer token minted by the UI login — mirrors the session-store read
- * order (sessionStorage wins over localStorage, src/lib/auth/session.ts). */
-async function pageToken(page: Page): Promise<string> {
-  const token = await page.evaluate(() => {
-    const raw =
-      window.sessionStorage.getItem('exc.session.v1') ??
-      window.localStorage.getItem('exc.session.v1');
-    if (!raw) return null;
-    try {
-      return (JSON.parse(raw) as { accessToken?: string }).accessToken ?? null;
-    } catch {
-      return null;
+    // Order-submit shares the account-keyed rate bucket — bounded
+    // backoff on 429 so suite-concurrent pressure doesn't flake setup.
+    for (let attempt = 0; ; attempt++) {
+      const res = await ctx.post('/api/v1/orders', {
+        data: {
+          symbol: SYMBOL,
+          side,
+          type: 'LIMIT',
+          price,
+          quantity: '1000',
+          time_in_force: 'GTC',
+        },
+      });
+      if (res.ok()) break;
+      if (res.status() === 429 && attempt < 4) {
+        await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+        continue;
+      }
+      expect(res.ok(), `seed ${side} ${res.status()}: ${await res.text()}`).toBeTruthy();
     }
-  });
-  expect(token, 'SPA session token after login').toBeTruthy();
-  return token as string;
-}
-
-function balancesCtx(token: string) {
-  return request.newContext({
-    baseURL: API,
-    extraHTTPHeaders: { Authorization: `Bearer ${token}`, ...HARNESS_XFF },
-  });
-}
-
-/** Wallet row via the same REST surface the SPA reads — used for settle
- * polling so waiting on the async fill→journal leg doesn't burn page
- * mounts against the browser's edge bucket. */
-async function apiBalance(api: APIRequestContext, currency: string): Promise<Wallet> {
-  const res = await api.get('/api/v1/account/balances');
-  expect(res.ok(), `balances ${res.status()}`).toBeTruthy();
-  const body = (await res.json()) as {
-    balances: { currency: string; available: string; locked: string; total: string }[];
-  };
-  const row = body.balances.find((b) => b.currency === currency);
-  expect(row, `balance row ${currency}`).toBeTruthy();
-  return {
-    free: Number(row!.available),
-    used: Number(row!.locked),
-    total: Number(row!.total),
-  };
-}
-
-function pollApiBalance(api: APIRequestContext, currency: string, cell: 'free' | 'used') {
-  return expect.poll(async () => (await apiBalance(api, currency))[cell], { timeout: 30_000 });
+  }
+  // Confirm both seeds actually rest on the book before the UI phase —
+  // under parallel load an earlier cancel/fill leg can still be draining
+  // when the page subscribes, and a 15s label timeout can't fix a level
+  // that was never live.
+  await expect
+    .poll(
+      async () => {
+        const res = await ctx.get(`/api/v1/orders?symbol=${encodeURIComponent(SYMBOL)}&limit=20`);
+        if (!res.ok()) return false;
+        const { data } = (await res.json()) as { data: { price?: string; status: string }[] };
+        const live = new Set(
+          data.filter((o) => o.status === 'ACTIVE' && o.price !== undefined).map((o) => Number(o.price)),
+        );
+        return live.has(1.0999) && live.has(1.1001);
+      },
+      { timeout: 20_000, intervals: [500, 1_000, 2_000] },
+    )
+    .toBe(true);
+  await ctx.dispose();
 }
 
 /** Read a Balances row's Free/Used cells as numbers ("1,100.10" → 1100.10).
@@ -182,6 +152,9 @@ test.describe('smoke path', () => {
     // REST context over the token the SPA minted — settle-state polling
     // rides the harness bucket, not the browser's (see HARNESS_XFF).
     const api = await balancesCtx(await pageToken(page));
+    // Policy consent is versioned (Task 21.3.28) — re-record against the
+    // live version so a republished policy can't close the ticket.
+    await consentExecPolicy(api);
 
     // ── 2. subscribe — the book renders WS depth frames ───────────────
     // /trade/:symbol redirects into the workspace carrying the symbol in
@@ -193,8 +166,10 @@ test.describe('smoke path', () => {
     await expect(page.getByRole('rowgroup', { name: /depth$/ }).first()).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.getByLabel('ask 1.10010000')).toBeVisible();
-    await expect(page.getByLabel('bid 1.09990000')).toBeVisible();
+    // Depth-frame lag under parallel workers can exceed the default 5s
+    // — the levels are resting GTC, they render on the next frame.
+    await expect(page.getByLabel('ask 1.10010000')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByLabel('bid 1.09990000')).toBeVisible({ timeout: 15_000 });
 
     // Baseline wallet state (balances accumulate across runs — assert deltas).
     const usdBefore = await apiBalance(api, 'USD');

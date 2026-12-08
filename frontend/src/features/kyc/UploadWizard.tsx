@@ -230,7 +230,7 @@ export default function UploadWizard({
             key={s}
             className={`rounded px-2 py-1 text-xs ${
               i === step
-                ? 'bg-sky-600 text-white'
+                ? 'bg-sky-700 text-white'
                 : i < step
                   ? 'bg-neutral-800 text-neutral-300'
                   : 'bg-neutral-900 text-neutral-500'

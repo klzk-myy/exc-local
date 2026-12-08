@@ -152,7 +152,7 @@ export function TreasuryPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <p className="text-sm text-neutral-500">No own-funds lines.</p>
       )}
 
-      <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-neutral-400">
+      <h3 className="mb-1 mt-4 text-xs font-semibold text-neutral-400">
         Contingent-capital waterfall
       </h3>
       {commitments.data !== undefined && commitments.data.length > 0 ? (
@@ -209,7 +209,7 @@ export function TreasuryPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Provider name"
           className={inputCls}
-          placeholder="provider"
+          placeholder="Provider"
           value={commitForm.provider}
           onChange={(e) => {
             setCommitForm({ ...commitForm, provider: e.target.value });
@@ -232,7 +232,7 @@ export function TreasuryPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Priority sequence"
           className={inputCls}
-          placeholder="seq"
+          placeholder="Seq"
           value={commitForm.seq}
           onChange={(e) => {
             setCommitForm({ ...commitForm, seq: e.target.value });
@@ -241,7 +241,7 @@ export function TreasuryPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Committed amount"
           className={inputCls}
-          placeholder="amount"
+          placeholder="Amount"
           value={commitForm.amount}
           onChange={(e) => {
             setCommitForm({ ...commitForm, amount: e.target.value });
@@ -250,7 +250,7 @@ export function TreasuryPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Commitment currency"
           className={inputCls}
-          placeholder="ccy"
+          placeholder="Ccy"
           value={commitForm.currency}
           onChange={(e) => {
             setCommitForm({ ...commitForm, currency: e.target.value });
@@ -259,7 +259,7 @@ export function TreasuryPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Activation trigger"
           className={inputCls}
-          placeholder="activation_trigger"
+          placeholder="Activation trigger"
           value={commitForm.trigger}
           onChange={(e) => {
             setCommitForm({ ...commitForm, trigger: e.target.value });
@@ -268,7 +268,7 @@ export function TreasuryPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Agreement ref"
           className={inputCls}
-          placeholder="agreement_ref"
+          placeholder="Agreement ref"
           value={commitForm.ref}
           onChange={(e) => {
             setCommitForm({ ...commitForm, ref: e.target.value });
@@ -279,7 +279,7 @@ export function TreasuryPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         </button>
       </form>
 
-      <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-neutral-400">
+      <h3 className="mb-1 mt-4 text-xs font-semibold text-neutral-400">
         Insurance fund
       </h3>
       {insurance.error !== null ? <ErrorBox error={insurance.error} /> : null}
@@ -330,7 +330,7 @@ export function TreasuryPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         </div>
       ) : null}
 
-      <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-neutral-400">
+      <h3 className="mb-1 mt-4 text-xs font-semibold text-neutral-400">
         Collateral schedule (Risk Manager)
       </h3>
       <form

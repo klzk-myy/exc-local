@@ -11,7 +11,7 @@
 import { useState } from 'react';
 
 import { apiClient } from '@/app/runtime';
-import { EnvPill, EnvSwitcher, EnvWatermark, useBoundAdminApi } from '@/lib/env';
+import { EnvSwitcher, EnvWatermark, useBoundAdminApi } from '@/lib/env';
 import { btnPrimary, inputCls } from '@/lib/ui';
 
 import { RequireAdmin } from '../admin/RequireAdmin';
@@ -62,7 +62,6 @@ function Customer360() {
               {role}
             </span>
           )}
-          <EnvPill />
         </div>
       </div>
 

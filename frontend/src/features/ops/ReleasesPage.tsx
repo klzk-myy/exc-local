@@ -26,7 +26,6 @@ import {
 import {
   EnvSwitcher,
   EnvWatermark,
-  EnvPill,
   NEXT_ENV,
   useBoundAdminApi,
   type BoundAdminApi,
@@ -444,7 +443,6 @@ function Releases({ api }: { api: ApiClient }) {
         <h1 className="text-2xl font-semibold">Releases</h1>
         <div className="flex items-center gap-3">
           <EnvSwitcher />
-          <EnvPill />
         </div>
       </div>
       <ReleasesTable adminApi={adminApi} role={role} />

@@ -157,7 +157,7 @@ export function EmergencyPanel({ adminApi }: { adminApi: BoundAdminApi }) {
           <input
             aria-label="Break-glass reason"
             className={inputCls}
-            placeholder="reason"
+            placeholder="Reason"
             value={grant.reason}
             onChange={(e) => setGrant({ ...grant, reason: e.target.value })}
           />
@@ -180,7 +180,7 @@ export function EmergencyPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             <input
               aria-label="Second approver id"
               className={inputCls}
-              placeholder="second_approver_id"
+              placeholder="Second approver id"
               value={grant.secondApproverId}
               onChange={(e) => setGrant({ ...grant, secondApproverId: e.target.value })}
             />
@@ -274,7 +274,7 @@ export function EmergencyPanel({ adminApi }: { adminApi: BoundAdminApi }) {
           <input
             aria-label="Extend reason"
             className={inputCls}
-            placeholder="reason"
+            placeholder="Reason"
             value={extend.reason}
             onChange={(e) => setExtend({ ...extend, reason: e.target.value })}
           />

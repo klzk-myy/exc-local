@@ -9,7 +9,7 @@ import { Link } from 'react-router';
 
 import { apiClient } from '@/app/runtime';
 import { useValidatedField, validateField, type FieldRule } from '@/lib/input-helpers';
-import { ErrorBox, Field, btnPrimary, cardCls, inputCls, tableCls, tdCls, thCls } from '@/lib/ui';
+import { formatTs,  ErrorBox, Field, btnPrimary, cardCls, inputCls, tableCls, tdCls, thCls  } from '@/lib/ui';
 
 import * as api from './api';
 import TotpEnrollment from './TotpEnrollment';
@@ -195,7 +195,7 @@ function LoginHistoryTable() {
           <tbody>
             {rows.map((e, i) => (
               <tr key={e.id ?? i}>
-                <td className={tdCls}>{new Date(e.timestamp).toLocaleString()}</td>
+                <td className={tdCls}>{formatTs(e.timestamp)}</td>
                 <td className={tdCls}>{e.device ?? '—'}</td>
                 <td className={tdCls}>{e.ip ?? '—'}</td>
                 <td className={tdCls}>

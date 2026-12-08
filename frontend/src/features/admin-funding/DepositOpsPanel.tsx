@@ -181,7 +181,7 @@ export function DepositOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             <input
               aria-label="Account id"
               className={inputCls}
-              placeholder="account_id"
+              placeholder="Account id"
               value={ingest.accountId}
               onChange={(e) => {
                 setIngest({ ...ingest, accountId: e.target.value });
@@ -198,7 +198,7 @@ export function DepositOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             <input
               aria-label="Amount"
               className={inputCls}
-              placeholder="amount"
+              placeholder="Amount"
               value={ingest.amount}
               onChange={(e) => {
                 setIngest({ ...ingest, amount: e.target.value });
@@ -260,7 +260,7 @@ export function DepositOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
               <input
                 aria-label="Confirm source"
                 className={inputCls}
-                placeholder="source"
+                placeholder="Source"
                 value={confirm.source}
                 onChange={(e) => {
                   setConfirm({ ...confirm, source: e.target.value });
@@ -314,7 +314,7 @@ export function DepositOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
               <input
                 aria-label="Approver id"
                 className={inputCls}
-                placeholder="approver_id"
+                placeholder="Approver id"
                 value={review.approverId}
                 onChange={(e) => {
                   setReview({ ...review, approverId: e.target.value });
@@ -324,7 +324,7 @@ export function DepositOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             <input
               aria-label="Review note"
               className={inputCls}
-              placeholder="note"
+              placeholder="Note"
               value={review.note}
               onChange={(e) => {
                 setReview({ ...review, note: e.target.value });
@@ -357,7 +357,7 @@ export function DepositOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             <input
               aria-label="Bank tx id"
               className={inputCls}
-              placeholder="bank_tx_id"
+              placeholder="Bank tx id"
               value={wire.bankTxId}
               onChange={(e) => {
                 setWire({ ...wire, bankTxId: e.target.value });
@@ -382,7 +382,7 @@ export function DepositOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             <input
               aria-label="Wire amount"
               className={inputCls}
-              placeholder="amount"
+              placeholder="Amount"
               value={wire.amount}
               onChange={(e) => {
                 setWire({ ...wire, amount: e.target.value });
@@ -427,7 +427,7 @@ export function DepositOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             <input
               aria-label="End to end id"
               className={inputCls}
-              placeholder="end_to_end_id"
+              placeholder="End to end id"
               value={ret.endToEndId}
               onChange={(e) => {
                 setRet({ ...ret, endToEndId: e.target.value });
@@ -436,7 +436,7 @@ export function DepositOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             <input
               aria-label="Return code"
               className={inputCls}
-              placeholder="return_code"
+              placeholder="Return code"
               value={ret.returnCode}
               onChange={(e) => {
                 setRet({ ...ret, returnCode: e.target.value });

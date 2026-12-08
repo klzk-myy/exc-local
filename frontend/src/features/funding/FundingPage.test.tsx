@@ -83,7 +83,9 @@ describe('WithdrawalPanel', () => {
     });
     renderFunding('withdraw');
     const user = userEvent.setup();
-    await user.type(await screen.findByLabelText(/^Amount/), '500');
+    // WithdrawalPanel is lazy-loaded — give the first post-navigation query
+    // more than the default 1s findBy window under suite load.
+    await user.type(await screen.findByLabelText(/^Amount/, undefined, { timeout: 10_000 }), '500');
     await user.type(screen.getByLabelText(/Beneficiary account/), 'US-IBAN-1');
     await user.click(screen.getByRole('button', { name: 'Create withdrawal' }));
     expect(await screen.findByText(/ctok-xyz/)).toBeInTheDocument();
@@ -218,10 +220,10 @@ describe('HistoryPanel', () => {
     });
     renderFunding('history');
     await waitFor(() => {
-      expect(screen.getAllByText('DEPOSIT').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Deposit').length).toBeGreaterThan(0);
     });
     const user = userEvent.setup();
-    await user.selectOptions(screen.getByLabelText(/^Type/), 'WITHDRAWAL');
+    await user.selectOptions(await screen.findByLabelText(/^Type/), 'WITHDRAWAL');
     await waitFor(() => {
       expect(calls.some((c) => c.url.includes('type=WITHDRAWAL'))).toBe(true);
     });
@@ -267,7 +269,7 @@ describe('AccountsPanel', () => {
     renderFunding('accounts');
     const user = userEvent.setup();
     expect(await screen.findByText(/Bundesbank/)).toBeInTheDocument();
-    expect(screen.getByText('VERIFIED')).toBeInTheDocument();
+    expect(screen.getByText('Verified')).toBeInTheDocument();
 
     // register
     await user.type(screen.getByLabelText(/Bank name/), 'Deutsche Bank');
@@ -344,7 +346,7 @@ describe('AccountsPanel', () => {
     });
     renderFunding('accounts');
     const user = userEvent.setup();
-    expect(await screen.findByText('WHITELIST ONLY')).toBeInTheDocument();
+    expect(await screen.findByText('Whitelist only')).toBeInTheDocument();
     expect(screen.getByText(/remaining/)).toBeInTheDocument(); // disable-lock countdown
     expect(screen.getByText('SEPA Credit Transfer')).toBeInTheDocument();
 

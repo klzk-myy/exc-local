@@ -7,11 +7,14 @@ import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 
 import { navBySection } from '@/app/manifest';
+import type { FeatureNavItem } from '@/app/manifest';
 import { wsClient } from '@/app/runtime';
 import { ConnectionBanner, StalePricingBadge } from '@/components/ConnectionBanner';
 import { useAdminRole } from '@/features/admin/adminRole';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
 import { isFxMarketOpen } from '@/lib/market/tradingHours';
+import { useTheme } from '@/features/workspace/theme';
+import { humanToken } from '@/lib/ui';
 import { useWsStatus } from '@/lib/ws';
 
 const STATE_PILL: Record<string, string> = {
@@ -30,7 +33,7 @@ function ConnectionPill() {
       className={`rounded px-2 py-0.5 text-xs font-medium ${STATE_PILL[status.state] ?? ''}`}
       aria-live="polite"
     >
-      {status.state}
+      {humanToken(status.state)}
     </span>
   );
 }
@@ -45,7 +48,7 @@ function MarketHoursBadge() {
       }`}
       title="FX market hours: 24/5 — Sun 21:00 UTC → Fri 22:00 UTC"
     >
-      {open ? 'MARKET OPEN' : 'MARKET CLOSED'}
+      {open ? 'Market open' : 'Market closed'}
     </span>
   );
 }
@@ -56,6 +59,133 @@ const NAV_LINK_CLS = ({ isActive }: { isActive: boolean }): string =>
       ? 'bg-neutral-800 text-white'
       : 'text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200'
   }`;
+
+interface NavEntry { feature: string; item: FeatureNavItem }
+
+function NavItemLink({ item, onNavigate }: { item: FeatureNavItem; onNavigate?: () => void }) {
+  return (
+    <NavLink
+      to={item.to}
+      end={item.to === '/'}
+      onClick={onNavigate}
+      className={NAV_LINK_CLS}
+    >
+      {item.label}
+    </NavLink>
+  );
+}
+
+/** One collapsible sidebar section — dropdown with optional sub-groups. */
+function NavSection({
+  section,
+  items,
+  pathname,
+  onNavigate,
+}: {
+  section: string;
+  items: NavEntry[];
+  pathname: string;
+  onNavigate?: () => void;
+}) {
+  const containsActive = items.some(({ item }) =>
+    item.to === '/'
+      ? pathname === '/'
+      : pathname === item.to || pathname.startsWith(item.to + '/'),
+  );
+  const storageKey = `nav:open:${section}`;
+  const [open, setOpen] = useState<boolean>(() => {
+    try {
+      const persisted = localStorage.getItem(storageKey);
+      // First visit: only the active section expands — keeps the sidebar
+      // compact while the current context stays visible.
+      return persisted === null ? containsActive : persisted === '1';
+    } catch {
+      return containsActive;
+    }
+  });
+  // Navigating into a collapsed section reveals it — the user can
+  // re-collapse, but never loses sight of where they are.
+  useEffect(() => {
+    if (containsActive) setOpen(true);
+  }, [containsActive]);
+
+  const toggle = () =>
+    setOpen((o) => {
+      const next = !o;
+      try {
+        localStorage.setItem(storageKey, next ? '1' : '0');
+      } catch {
+        /* storage unavailable — session state only */
+      }
+      return next;
+    });
+
+  // A one-item section is just the link — a dropdown adds a click for
+  // no grouping benefit.
+  const only = items.length === 1 ? items[0] : undefined;
+  if (only) {
+    return (
+      <div className="mb-1">
+        <NavItemLink item={only.item} onNavigate={onNavigate} />
+      </div>
+    );
+  }
+
+  // Bucket items by optional `group` — first-seen order follows the
+  // manifest's item sort, ungrouped items render first.
+  const buckets = new Map<string, FeatureNavItem[]>();
+  for (const { item } of items) {
+    const key = item.group ?? '';
+    const bucket = buckets.get(key) ?? [];
+    bucket.push(item);
+    buckets.set(key, bucket);
+  }
+
+  return (
+    <div className="mb-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={toggle}
+        className="flex w-full items-center justify-between rounded px-3 pb-1 pt-2 text-xs font-semibold text-neutral-500 transition-colors hover:text-neutral-300 focus-visible:ring-2 focus-visible:ring-sky-500"
+      >
+        {section}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 20 20"
+          fill="currentColor"
+          className={`h-3 w-3 transition-transform ${open ? 'rotate-90' : ''}`}
+        >
+          <path
+            fillRule="evenodd"
+            d="M7.2 4.6a.75.75 0 011.1 0l5 5a.75.75 0 010 1.1l-5 5a.75.75 0 01-1.1-1.1L11.7 10 7.2 5.7a.75.75 0 010-1.1z"
+            clipRule="evenodd"
+          />
+        </svg>
+      </button>
+      {open && (
+        <div>
+          {[...buckets.entries()].map(([group, groupItems]) => (
+            <div key={group || '__root'}>
+              {group !== '' && (
+                <div className="px-3 pb-0.5 pt-1.5 text-[11px] font-medium uppercase tracking-wider text-neutral-600">
+                  {group}
+                </div>
+              )}
+              {groupItems.map((item) => (
+                <NavItemLink
+                  key={`${item.section}:${item.to}`}
+                  item={item}
+                  onNavigate={onNavigate}
+                />
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function NavSections({ onNavigate }: { onNavigate?: () => void }) {
   const sections = navBySection();
@@ -68,26 +198,18 @@ function NavSections({ onNavigate }: { onNavigate?: () => void }) {
     adminRole === null
       ? [...sections.entries()].filter(([section]) => section !== 'Admin')
       : [...sections.entries()];
+  const { pathname } = useLocation();
 
   return (
     <>
       {visibleSections.map(([section, items]) => (
-        <div key={section} className="mb-1">
-          <div className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">
-            {section}
-          </div>
-          {items.map(({ item }) => (
-            <NavLink
-              key={`${item.section}:${item.to}`}
-              to={item.to}
-              end={item.to === '/'}
-              onClick={onNavigate}
-              className={NAV_LINK_CLS}
-            >
-              {item.label}
-            </NavLink>
-          ))}
-        </div>
+        <NavSection
+          key={section}
+          section={section}
+          items={items}
+          pathname={pathname}
+          onNavigate={onNavigate}
+        />
       ))}
     </>
   );
@@ -132,11 +254,15 @@ export function AppShell() {
     };
   }, []);
 
+  const theme = useTheme((s) => s.theme);
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col" data-theme={theme}>
       <ConnectionBanner />
       {/* Mobile top bar — sidebar becomes a drawer below lg. */}
       <header className="flex items-center gap-3 border-b border-neutral-800 bg-neutral-950 px-3 py-2 lg:hidden">
+        <span className="flex h-7 w-9 items-center justify-center rounded bg-sky-700 text-xs font-bold tracking-wide text-white">
+          EXC
+        </span>
         <button
           type="button"
           aria-label={navOpen ? 'Close navigation menu' : 'Open navigation menu'}
@@ -180,7 +306,10 @@ export function AppShell() {
               id="mobile-nav"
               className="absolute inset-y-0 left-0 flex w-64 flex-col border-r border-neutral-800 bg-neutral-950"
             >
-              <div className="border-b border-neutral-800 px-4 py-3">
+              <div className="flex items-center gap-2 border-b border-neutral-800 px-4 py-3">
+                <span className="flex h-7 w-9 items-center justify-center rounded bg-sky-700 text-xs font-bold tracking-wide text-white">
+                  EXC
+                </span>
                 <span className="text-lg font-bold tracking-tight">Exchange</span>
               </div>
               <nav aria-label="Primary" className="min-h-0 flex-1 overflow-y-auto p-2">
@@ -191,7 +320,10 @@ export function AppShell() {
           </div>
         )}
         <aside className="hidden w-56 shrink-0 flex-col border-r border-neutral-800 bg-neutral-950 lg:flex">
-          <div className="border-b border-neutral-800 px-4 py-3">
+          <div className="flex items-center gap-2 border-b border-neutral-800 px-4 py-3">
+            <span className="flex h-7 w-9 items-center justify-center rounded bg-sky-700 text-xs font-bold tracking-wide text-white">
+              EXC
+            </span>
             <span className="text-lg font-bold tracking-tight">Exchange</span>
           </div>
           <nav aria-label="Primary" className="min-h-0 flex-1 overflow-y-auto p-2">

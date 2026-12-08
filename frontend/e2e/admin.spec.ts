@@ -1,6 +1,6 @@
 import { expect, request, test } from '@playwright/test';
 
-import { ADMIN, API, HARNESS_XFF, apiLogin, uiLogin, watchErrors } from './support';
+import { ADMIN, API, HARNESS_XFF, RESIL, apiLoginCached, pageToken, seedSession, watchErrors } from './support';
 
 /**
  * Admin-console smoke — the Super Admin session renders the role-gated
@@ -27,10 +27,8 @@ import { ADMIN, API, HARNESS_XFF, apiLogin, uiLogin, watchErrors } from './suppo
 
 const ADMIN_PATHS = [
   // Mirrors features/admin*/nav.ts + features/ops/nav.ts — the 'Admin'
-  // section order is: Admin → Ops Board/Fleet/Releases → Ops Safety →
-  // Compliance → Customers → Surveillance → Funding Ops → Treasury →
-  // Settlement → Finance → Instruments → Market Making → Reg Reporting →
-  // Venue Governance → Conduct → Content.
+  // dropdown groups: Overview → Clients → Market → Risk & Compliance →
+  // Money → Platform Ops (item order within each group follows nav.ts).
   { label: 'Admin', path: '/admin' },
   { label: 'Ops Board', path: '/ops' },
   { label: 'Fleet', path: '/ops/fleet' },
@@ -54,13 +52,13 @@ const ADMIN_PATHS = [
 
 test.describe('admin console', () => {
   test.beforeEach(async ({ page }) => {
-    await uiLogin(page, ADMIN.email, ADMIN.password);
+    await seedSession(page, ADMIN.email, ADMIN.password);
   });
 
   test('session admin posture: binding resolves, venue-side scope gate holds', async () => {
     // Same credential path the UI uses — proves the fixture is a working
     // admin credential and that we did NOT weaken authz to get green.
-    const tok = await apiLogin(ADMIN.email, ADMIN.password);
+    const tok = await apiLoginCached(ADMIN.email, ADMIN.password);
     const api = await request.newContext({
       baseURL: API,
       extraHTTPHeaders: { ...HARNESS_XFF, Authorization: `Bearer ${tok}` },
@@ -70,22 +68,45 @@ test.describe('admin console', () => {
       const audit = await api.get('/api/v1/admin/audit');
       expect(audit.status(), '/admin/audit must serve — Super Admin binding unresolved').toBe(200);
 
-      // requireAdmin's venue-side `admin` scope is intentionally absent
-      // from session JWTs — 403 FORBIDDEN is the designed verdict, not a
-      // fixture defect. If this ever returns 2xx on a session token, the
-      // scope separation collapsed.
+      // Session JWTs now augment `admin` scope from a live §8.2 role
+      // binding (auth.ScopeAugmenter) — the Super Admin binding mints it,
+      // so this fixture's session token legitimately serves 2xx. If it
+      // ever 403s the binding/augmenter chain broke; if a binding-less
+      // session ever serves it, the gate collapsed (asserted below).
       const flags = await api.get('/api/v1/admin/flags');
-      expect(flags.status()).toBe(403);
+      expect(flags.status()).toBe(200);
+    } finally {
+      await api.dispose();
+    }
+
+    // The clamp side of the same contract: a session with NO active
+    // venue-admin binding must stay scopeless — venue-side admin APIs
+    // remain FORBIDDEN.
+    const plainTok = await apiLoginCached(RESIL.email, RESIL.password);
+    const plainApi = await request.newContext({
+      baseURL: API,
+      extraHTTPHeaders: { ...HARNESS_XFF, Authorization: `Bearer ${plainTok}` },
+    });
+    try {
+      const flags = await plainApi.get('/api/v1/admin/flags');
+      expect(flags.status(), 'binding-less session must not mint admin scope').toBe(403);
       const flagsBody = await flags.json();
       expect(flagsBody.error ?? flagsBody.code).toBe('FORBIDDEN');
     } finally {
-      await api.dispose();
+      await plainApi.dispose();
     }
   });
 
   test('Admin nav section renders only for admin sessions', async ({ page }) => {
     await page.goto('/');
+    // The Admin section is a collapsed dropdown — reveal its links.
+    // Re-query each pass: every click re-renders the nav, detaching a
+    // snapshotted `.all()` list.
     const nav = page.getByRole('navigation', { name: 'Primary' });
+    const collapsed = nav.locator('button[aria-expanded="false"]').first();
+    while (await collapsed.count() > 0) {
+      await collapsed.click();
+    }
     await expect(nav).toBeVisible();
     for (const { label, path } of ADMIN_PATHS) {
       const link = nav.getByRole('link', { name: label, exact: true });
@@ -151,7 +172,7 @@ test.describe('admin console', () => {
     // Re-probe every 503'd admin endpoint: only the designed not-wired
     // shim (error=SERVICE_DEGRADED carrying the owning task) is tolerated.
     if (degradedUrls.size > 0) {
-      const tok = await apiLogin(ADMIN.email, ADMIN.password);
+      const tok = await pageToken(page);
       const api = await request.newContext({
         baseURL: API,
         extraHTTPHeaders: { ...HARNESS_XFF, Authorization: `Bearer ${tok}` },
@@ -177,6 +198,10 @@ test.describe('admin console', () => {
     // /admin/ops-safety mounts FlagsPanel + IpSecurityPanel — both call
     // requireAdmin-gated endpoints and must render the designed denial
     // card (data-testid="access-denied") instead of an error boundary.
+    // A binding-less session (RESIL) carries no admin role, so the
+    // RequireAdmin route guard renders the designed denial card
+    // (data-testid="access-denied") instead of an error boundary.
+    await seedSession(page, RESIL.email, RESIL.password);
     await page.goto('/admin/ops-safety');
     await expect(page).toHaveTitle(/.+ — Exchange/);
     await expect(page.getByTestId('access-denied').first()).toBeVisible();

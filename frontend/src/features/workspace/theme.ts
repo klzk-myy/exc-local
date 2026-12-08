@@ -1,8 +1,7 @@
 /**
- * Light/dark theme preference (Task 10.3.14 item 5) — feature-owned
- * store; the workspace root carries `data-theme` and `theme.css`
- * (imported lazily with the workspace chunk) remaps the neutral palette
- * inside the workspace subtree only, so shared chrome is untouched.
+ * Light/dark theme preference (Task 10.3.14 item 5) — shared store;
+ * AppShell's root carries `data-theme` and `theme.css` (loaded globally
+ * via index.css) remaps the neutral palette app-wide.
  */
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';

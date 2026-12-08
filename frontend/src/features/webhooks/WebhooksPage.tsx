@@ -4,6 +4,7 @@
  * exactly once at registration/rotation; DLQ admin review lives under
  * the admin console.
  */
+import { formatTs } from '@/lib/ui';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -104,7 +105,7 @@ function DeliveriesPanel({ endpointId }: { endpointId: string }) {
             <td className="max-w-48 truncate px-3 py-1.5 text-neutral-500">{d.lastError ?? '—'}</td>
             <td className="px-3 py-1.5 font-mono text-neutral-500">
               {d.deliveredAt
-                ? new Date(d.deliveredAt).toLocaleString('en-US', { hour12: false })
+                ? formatTs(d.deliveredAt)
                 : '—'}
             </td>
           </tr>
@@ -270,7 +271,7 @@ function CreateForm({ allowedEvents }: { allowedEvents: string[] }) {
       <button
         type="submit"
         disabled={create.isPending || selected.size === 0}
-        className="rounded bg-sky-600 px-3 py-1.5 text-sm text-white hover:bg-sky-500 disabled:opacity-50"
+        className="rounded bg-sky-700 px-3 py-1.5 text-sm text-white hover:bg-sky-600 disabled:opacity-50"
       >
         {create.isPending ? 'Registering…' : 'Register'}
       </button>

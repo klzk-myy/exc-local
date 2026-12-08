@@ -141,7 +141,7 @@ export function AllocationsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Group ref"
           className={inputCls}
-          placeholder="group_ref"
+          placeholder="Group ref"
           value={groupForm.ref}
           onChange={(e) => {
             setGroupForm({ ...groupForm, ref: e.target.value });
@@ -150,7 +150,7 @@ export function AllocationsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Manager account"
           className={inputCls}
-          placeholder="manager_account_id"
+          placeholder="Manager account id"
           value={groupForm.managerId}
           onChange={(e) => {
             setGroupForm({ ...groupForm, managerId: e.target.value });
@@ -159,7 +159,7 @@ export function AllocationsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Instrument id"
           className={inputCls}
-          placeholder="instrument_id"
+          placeholder="Instrument id"
           value={groupForm.instrumentId}
           onChange={(e) => {
             setGroupForm({ ...groupForm, instrumentId: e.target.value });
@@ -329,7 +329,7 @@ export function AllocationsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             <input
               aria-label="Eligibility account"
               className={inputCls}
-              placeholder="account_id"
+              placeholder="Account id"
               value={elig.accountId}
               onChange={(e) => {
                 setElig({ ...elig, accountId: e.target.value });
@@ -364,14 +364,14 @@ export function AllocationsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         </div>
       ) : null}
 
-      <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-neutral-400">
+      <h3 className="mb-1 mt-4 text-xs font-semibold text-neutral-400">
         Allocation legs (fund-ops)
       </h3>
       <div className="flex flex-wrap items-end gap-2">
         <input
           aria-label="Allocation id"
           className={inputCls}
-          placeholder="allocation_id"
+          placeholder="Allocation id"
           value={legForm.allocId}
           onChange={(e) => {
             setLegForm({ ...legForm, allocId: e.target.value });
@@ -380,7 +380,7 @@ export function AllocationsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Leg reason"
           className={inputCls}
-          placeholder="reason"
+          placeholder="Reason"
           value={legForm.reason}
           onChange={(e) => {
             setLegForm({ ...legForm, reason: e.target.value });

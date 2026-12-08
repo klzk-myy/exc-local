@@ -14,23 +14,45 @@ export interface Pair {
 }
 
 /** Split `EUR/USD` → {base:'EUR', quote:'USD'}; tolerates bare `EURUSD`
- * (6-letter fiat code) as a fallback. */
+ * (6-letter fiat code) and compact derivative symbols (`EURUSDFWD` —
+ * server canonical form strips separators, so the first 6 letters are
+ * still the pair). */
 export function splitPair(symbol: string): Pair | null {
   const slash = symbol.indexOf('/');
   if (slash > 0) {
     const base = symbol.slice(0, slash);
-    const quote = symbol.slice(slash + 1);
+    let quote = symbol.slice(slash + 1);
+    // `EUR/USD-FWD` — dashed product suffix trims off the quote.
+    const dash = quote.indexOf('-');
+    if (dash > 0) quote = quote.slice(0, dash);
     if (base && quote) return { base, quote };
     return null;
   }
-  if (/^[A-Z]{6}$/i.test(symbol)) {
-    return { base: symbol.slice(0, 3).toUpperCase(), quote: symbol.slice(3).toUpperCase() };
+  // Compact form: first 6 letters = the pair (matches server
+  // CanonicalSymbol — "EURUSDFWD" → base EUR, quote USD).
+  const m = /^([A-Z]{6})/i.exec(symbol);
+  const six = m?.[1];
+  if (six !== undefined) {
+    return { base: six.slice(0, 3).toUpperCase(), quote: six.slice(3).toUpperCase() };
   }
   return null;
 }
 
 export function isJpyPair(symbol: string): boolean {
   return splitPair(symbol)?.quote === 'JPY';
+}
+
+/**
+ * REST symbol path-params use the canonical `EUR/USD` form while route
+ * params and WS channels use the compact `EURUSD` (a literal `/` would
+ * split the path segment). Single-point denormalizer for API call
+ * sites — bare 6-letter fiat codes get the slash reinserted; anything
+ * already canonical (or non-pair) passes through unchanged.
+ */
+export function apiSymbol(symbol: string): string {
+  const pair = splitPair(symbol);
+  if (!pair) return symbol;
+  return symbol.includes('/') ? symbol : `${pair.base}/${pair.quote}`;
 }
 
 /** Canonical pip size for the pair (0.01 JPY-quoted, else 0.0001). */

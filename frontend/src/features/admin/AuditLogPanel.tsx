@@ -70,14 +70,14 @@ export function AuditLogPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         />
         <input
           aria-label="Admin user id filter"
-          placeholder="admin_user_id"
+          placeholder="Admin user id"
           className={inputCls}
           value={filters.adminUserId}
           onChange={(e) => setFilters({ ...filters, adminUserId: e.target.value })}
         />
         <input
           aria-label="Target type filter"
-          placeholder="target_type"
+          placeholder="Target type"
           className={inputCls}
           value={filters.targetType}
           onChange={(e) => setFilters({ ...filters, targetType: e.target.value })}

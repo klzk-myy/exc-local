@@ -162,7 +162,7 @@ export function NostroPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         </table>
       ) : null}
 
-      <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-neutral-400">
+      <h3 className="mb-1 mt-4 text-xs font-semibold text-neutral-400">
         Account registry
       </h3>
       {accounts.data?.length === 0 ? (
@@ -281,7 +281,7 @@ export function NostroPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         </button>
       </form>
 
-      <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-neutral-400">
+      <h3 className="mb-1 mt-4 text-xs font-semibold text-neutral-400">
         Replenishments (reserve → operating)
       </h3>
       {reps.data?.length === 0 ? (
@@ -441,7 +441,7 @@ export function NostroPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         movement atomically.
       </p>
 
-      <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-neutral-400">
+      <h3 className="mb-1 mt-4 text-xs font-semibold text-neutral-400">
         SWIFT journal (immutable)
       </h3>
       {swift.data !== undefined && swift.data.length > 0 ? (

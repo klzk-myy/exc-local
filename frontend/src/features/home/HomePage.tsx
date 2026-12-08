@@ -16,7 +16,7 @@ import { create } from 'zustand';
 import { apiClient, wsClient } from '@/app/runtime';
 import { useSessionStore } from '@/lib/auth/session';
 import { useBalances, useOpenOrders, usePositions } from '@/lib/trading/queries';
-import { tableCls, tdCls, thCls, cardCls, ErrorBox } from '@/lib/ui';
+import { humanToken, tableCls, tdCls, thCls, cardCls, ErrorBox } from '@/lib/ui';
 import { useWsStatus } from '@/lib/ws';
 
 const useDashboardPrefs = create<{ compact: boolean; toggleCompact: () => void }>((set) => ({
@@ -115,7 +115,11 @@ function AccountSnapshot() {
                 {balances.data?.length === 0 && (
                   <tr>
                     <td className={tdCls} colSpan={4}>
-                      No balances — fund the account to trade.
+                      No balances —{' '}
+                      <Link to="/funding" className="font-medium text-sky-400 hover:text-sky-300">
+                        fund the account
+                      </Link>{' '}
+                      to trade.
                     </td>
                   </tr>
                 )}
@@ -201,7 +205,7 @@ export default function HomePage() {
           onClick={toggleCompact}
           className="rounded border border-neutral-700 px-3 py-1 text-sm text-neutral-300 hover:bg-neutral-800"
         >
-          {compact ? 'Comfortable' : 'Compact'} density
+          Density: {compact ? 'Compact' : 'Comfortable'}
         </button>
       </div>
 
@@ -209,7 +213,7 @@ export default function HomePage() {
         <section className={cardCls} aria-label="Connection">
           <h2 className="mb-2 text-sm font-medium text-neutral-400">Connection</h2>
           <p className="text-lg font-semibold" data-testid="ws-state">
-            {status.state}
+            {humanToken(status.state)}
           </p>
           <p className="mt-1 text-xs text-neutral-500">
             Order entry {status.orderEntryEnabled ? 'enabled' : 'locked'}
@@ -228,7 +232,7 @@ export default function HomePage() {
           <h2 className="mb-2 text-sm font-medium text-neutral-400">Exchange time (UTC)</h2>
           <p className="text-lg font-semibold" data-testid="server-time">
             {serverTime.data && Number.isFinite(serverTime.data.server_time_ms)
-              ? new Date(serverTime.data.server_time_ms).toISOString()
+              ? new Date(serverTime.data.server_time_ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
               : '—'}
           </p>
         </section>

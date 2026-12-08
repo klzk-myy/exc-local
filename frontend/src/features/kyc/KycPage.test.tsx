@@ -72,7 +72,7 @@ describe('KycPage', () => {
     renderKyc();
     expect(await screen.findByText('Verification status')).toBeInTheDocument();
     expect(screen.getByText('T1')).toBeInTheDocument();
-    expect(screen.getAllByText('APPROVED').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Approved').length).toBeGreaterThan(0);
     expect(screen.getByText('$10,000 / day withdrawal')).toBeInTheDocument();
     // Approved + not expired → no upload wizard
     expect(screen.queryByText('Personal details')).not.toBeInTheDocument();

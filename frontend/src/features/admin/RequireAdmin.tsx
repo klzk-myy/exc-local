@@ -48,7 +48,7 @@ export function RequireAdmin({
   if (adminRole === null || (roles !== undefined && !roles.includes(adminRole))) {
     return (
       <div className="mx-auto max-w-xl p-6">
-        <div className={cardCls} role="alert">
+        <div className={cardCls} role="alert" data-testid="access-denied">
           <h1 className="mb-2 text-lg font-semibold">Admin access required</h1>
           <p className="mb-4 text-sm text-neutral-400">
             This console requires an admin role

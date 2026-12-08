@@ -241,7 +241,7 @@ export function ClientMoneyPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         </button>
       </form>
 
-      <h3 className="mb-1 mt-4 text-xs font-semibold uppercase tracking-wide text-neutral-400">
+      <h3 className="mb-1 mt-4 text-xs font-semibold text-neutral-400">
         Segregation certifications
       </h3>
       {certs.data !== undefined && certs.data.length > 0 ? (
@@ -298,7 +298,7 @@ export function ClientMoneyPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Audit id"
           className={inputCls}
-          placeholder="audit_id"
+          placeholder="Audit id"
           value={certForm.auditId}
           onChange={(e) => {
             setCertForm({ ...certForm, auditId: e.target.value });
@@ -307,7 +307,7 @@ export function ClientMoneyPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Evidence pack id"
           className={inputCls}
-          placeholder="evidence_pack_id"
+          placeholder="Evidence pack id"
           value={certForm.packId}
           onChange={(e) => {
             setCertForm({ ...certForm, packId: e.target.value });
@@ -316,7 +316,7 @@ export function ClientMoneyPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Statement"
           className={inputCls}
-          placeholder="statement"
+          placeholder="Statement"
           value={certForm.statement}
           onChange={(e) => {
             setCertForm({ ...certForm, statement: e.target.value });

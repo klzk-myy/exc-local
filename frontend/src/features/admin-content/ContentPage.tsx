@@ -10,7 +10,7 @@
  * rather than duplicating it.
  */
 import { apiClient } from '@/app/runtime';
-import { EnvPill, EnvSwitcher, EnvWatermark, useBoundAdminApi } from '@/lib/env';
+import { EnvSwitcher, EnvWatermark, useBoundAdminApi } from '@/lib/env';
 
 import { RequireAdmin } from '../admin/RequireAdmin';
 import { useAdminRole } from '../admin/adminRole';
@@ -47,7 +47,6 @@ function ContentDashboard() {
               {role}
             </span>
           )}
-          <EnvPill />
         </div>
       </div>
       <div className="grid gap-4">

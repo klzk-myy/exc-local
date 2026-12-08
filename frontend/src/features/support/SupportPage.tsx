@@ -3,6 +3,7 @@
  * + help pointer. Support Agent role holders get a link to the Phase-07
  * admin queue (the staff surface is NOT reimplemented here).
  */
+import { formatTs } from '@/lib/ui';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
@@ -78,7 +79,7 @@ function TicketTable({ tickets }: { tickets: api.Ticket[] }) {
               <td className={tdCls}>
                 <SlaCell ticket={t} />
               </td>
-              <td className={tdCls}>{new Date(t.updated_at).toLocaleString()}</td>
+              <td className={tdCls}>{formatTs(t.updated_at)}</td>
             </tr>
           ))}
         </tbody>

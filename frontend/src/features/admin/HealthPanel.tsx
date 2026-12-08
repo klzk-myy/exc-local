@@ -11,7 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { ApiClient } from '@/lib/api';
 import type { BoundAdminApi } from '@/lib/env';
 import { fetchOpsHealth, fetchSystemStatus, type SystemStatus } from '@/lib/admin/api';
-import { cardCls, ErrorBox, StatusBadge } from '@/lib/ui';
+import { humanToken, cardCls, ErrorBox, StatusBadge, formatTs } from '@/lib/ui';
 import { AccessDeniedCard } from './RequireAdmin';
 import { isAccessDenied } from './adminRole';
 
@@ -30,13 +30,18 @@ function StatusBody({ status }: { status: SystemStatus }) {
   return (
     <div>
       <div className="flex items-center gap-2">
+        <span className="text-xs text-neutral-500">aggregate</span>
         <span
           className={`text-lg font-semibold ${STATE_TONE[status.status] ?? 'text-neutral-300'}`}
           data-testid="system-status"
+          title="Aggregate venue status from the status feed"
         >
           {status.status.replaceAll('_', ' ')}
         </span>
-        <span className="rounded bg-neutral-700/40 px-2 py-0.5 text-xs text-neutral-300">
+        <span
+          className="rounded bg-neutral-700/40 px-2 py-0.5 text-xs text-neutral-300"
+          title="Degradation mode — independent of aggregate status"
+        >
           mode: {status.mode}
         </span>
         {status.source === 'gateway-local' && (
@@ -54,13 +59,13 @@ function StatusBody({ status }: { status: SystemStatus }) {
             <li key={c.name} className="flex items-center gap-2 text-xs">
               <span className={STATE_TONE[c.state] ?? 'text-neutral-400'}>{c.name}</span>
               <span className="text-neutral-500">
-                {c.state} · {c.latencyMs.toFixed(1)}ms{c.critical ? ' · critical' : ''}
+                {humanToken(c.state)} · {c.latencyMs.toFixed(1)}ms{c.critical ? ' · critical' : ''}
               </span>
             </li>
           ))}
         </ul>
       )}
-      <p className="mt-2 text-xs text-neutral-500">updated {status.updatedAt || '—'}</p>
+      <p className="mt-2 text-xs text-neutral-500">updated {formatTs(status.updatedAt)}</p>
     </div>
   );
 }

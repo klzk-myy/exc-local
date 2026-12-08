@@ -284,7 +284,7 @@ describe('TradingPanel', () => {
     renderSettings('trading');
     const panel = await screen.findByRole('region', { name: 'Trading parameters' });
     await waitFor(() => expect(within(panel).getByText(/tick_size/)).toBeInTheDocument());
-    await waitFor(() => expect(within(panel).getByText('DIRECT CLOSE')).toBeInTheDocument());
+    await waitFor(() => expect(within(panel).getByText('Direct close')).toBeInTheDocument());
     expect(within(panel).getByText(/per_lot/)).toBeInTheDocument();
     expect(within(panel).getByText(/order_entry_per_sec/)).toBeInTheDocument();
     expect(within(panel).getAllByText(/master_account_id/).length).toBeGreaterThan(0);

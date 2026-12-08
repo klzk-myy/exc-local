@@ -541,7 +541,7 @@ export function OversightPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="COI resolve id"
           className={inputCls}
-          placeholder="conflict_id"
+          placeholder="Conflict id"
           value={coiResolve.id}
           onChange={(e) => {
             setCoiResolve({ ...coiResolve, id: e.target.value });
@@ -564,7 +564,7 @@ export function OversightPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="COI mitigation"
           className={inputCls}
-          placeholder="mitigation"
+          placeholder="Mitigation"
           value={coiResolve.mitigation}
           onChange={(e) => {
             setCoiResolve({ ...coiResolve, mitigation: e.target.value });

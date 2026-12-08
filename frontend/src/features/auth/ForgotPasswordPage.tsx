@@ -32,7 +32,7 @@ export function ForgotPasswordPage() {
   });
 
   return (
-    <div className="mx-auto flex min-h-[70vh] max-w-md flex-col justify-center p-6">
+    <div className="mx-auto flex min-h-[80vh] max-w-md flex-col justify-center p-6 pb-16">
       <div className={cardCls}>
         <h1 className="mb-4 text-xl font-semibold">Reset your password</h1>
         {sent ? (
@@ -103,7 +103,7 @@ export function ResetPasswordPage() {
   });
 
   return (
-    <div className="mx-auto flex min-h-[70vh] max-w-md flex-col justify-center p-6">
+    <div className="mx-auto flex min-h-[80vh] max-w-md flex-col justify-center p-6 pb-16">
       <div className={cardCls}>
         <h1 className="mb-4 text-xl font-semibold">Choose a new password</h1>
         {token === '' ? (

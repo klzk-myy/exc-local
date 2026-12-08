@@ -281,7 +281,7 @@ export function OrderBook(props: OrderBookProps) {
           {stale && (
             <span
               role="status"
-              className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400"
+              className="rounded bg-amber-500/20 px-1.5 py-0.5 text-xs font-semibold text-amber-400"
             >
               STALE
             </span>
@@ -289,7 +289,7 @@ export function OrderBook(props: OrderBookProps) {
           {resyncing && (
             <span
               role="status"
-              className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-400"
+              className="rounded bg-sky-500/20 px-1.5 py-0.5 text-xs font-semibold text-sky-400"
             >
               RESYNCING
             </span>
@@ -335,7 +335,7 @@ export function OrderBook(props: OrderBookProps) {
         <div role="grid" aria-label={`${props.symbol} order book levels`}>
           <div
             role="row"
-            className="grid grid-cols-3 px-2 pt-2 text-right text-[10px] font-medium uppercase tracking-wide text-neutral-500"
+            className="grid grid-cols-3 px-2 pt-2 text-right text-xs font-medium text-neutral-500"
           >
             <span role="columnheader">Price</span>
             <span role="columnheader">Qty</span>

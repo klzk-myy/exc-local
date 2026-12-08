@@ -6,7 +6,7 @@
  * WARN→SUSPEND enforcement ladder. Route: /admin/compliance.
  */
 import { apiClient } from '@/app/runtime';
-import { EnvPill, EnvSwitcher, EnvWatermark, useBoundAdminApi } from '@/lib/env';
+import { EnvSwitcher, EnvWatermark, useBoundAdminApi } from '@/lib/env';
 
 import { RequireAdmin } from '../admin/RequireAdmin';
 import { useAdminRole } from '../admin/adminRole';
@@ -44,7 +44,6 @@ function ComplianceDashboard() {
               {role}
             </span>
           )}
-          <EnvPill />
         </div>
       </div>
       <div className="grid gap-4">

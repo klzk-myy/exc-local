@@ -34,7 +34,7 @@ function JobRow({ job, onRefresh }: { job: ExportJob; onRefresh: (j: ExportJob) 
       <td className={tdCls}>
         {job.status ?? '—'}
         {job.truncated === true ? (
-          <span className="ml-1 rounded bg-amber-500/15 px-1 text-[10px] text-amber-400">
+          <span className="ml-1 rounded bg-amber-500/15 px-1 text-xs text-amber-400">
             truncated
           </span>
         ) : null}

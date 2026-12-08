@@ -176,7 +176,7 @@ describe('CaseDeskPage', () => {
     renderApp(<CaseDeskPage />);
     const user = userEvent.setup();
     const sar = await waitFor(() => region('SAR and CTR'));
-    await waitFor(() => expect(within(sar).getByText('UNDER REVIEW')).toBeInTheDocument());
+    await waitFor(() => expect(within(sar).getByText('Under review')).toBeInTheDocument());
     await user.click(within(sar).getByText('acct:1001'));
 
     await user.click(within(sar).getByRole('button', { name: 'Approve (4-eyes)' }));

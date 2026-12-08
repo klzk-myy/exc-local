@@ -61,7 +61,7 @@ export function AdlIndicator({ rank, symbol }: AdlIndicatorProps) {
         })}
       </span>
       <span
-        className={`text-xs ${valid ? (rank === 5 ? 'text-red-300' : 'text-neutral-300') : 'text-neutral-500 italic'}`}
+        className={`text-xs ${valid ? (rank === 5 ? 'text-red-300' : 'text-neutral-300') : 'text-neutral-500'}`}
       >
         {valid ? `ADL ${rank}/${SEGMENTS}` : 'ADL n/a'}
       </span>

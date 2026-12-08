@@ -38,3 +38,14 @@ export function formatDurationMs(ms: number): string {
   const d = Math.floor(h / 24);
   return `${String(d)}d ${String(h % 24)}h`;
 }
+
+/** Display timestamp — ISO string / epoch-ms / Date in,
+ * `YYYY-MM-DD HH:MM:SS` UTC out (drops fractional seconds and the T/Z
+ * chrome). Em-dash for missing input; unparseable input echoes back. */
+export function formatTs(iso: string | number | Date | null | undefined): string {
+  if (iso === null || iso === undefined || iso === '') return '—';
+  const d = iso instanceof Date ? iso : new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
+}

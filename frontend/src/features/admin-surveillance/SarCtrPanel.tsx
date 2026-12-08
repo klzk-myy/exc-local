@@ -270,7 +270,7 @@ export function SarCtrPanel({ adminApi }: { adminApi: BoundAdminApi }) {
           <input
             aria-label="Subject ref"
             className={inputCls}
-            placeholder="subject_ref"
+            placeholder="Subject ref"
             value={draft.subjectRef}
             onChange={(e) => {
               setDraft({ ...draft, subjectRef: e.target.value });
@@ -288,7 +288,7 @@ export function SarCtrPanel({ adminApi }: { adminApi: BoundAdminApi }) {
           <input
             aria-label="Description"
             className={inputCls}
-            placeholder="description"
+            placeholder="Description"
             value={draft.description}
             onChange={(e) => {
               setDraft({ ...draft, description: e.target.value });

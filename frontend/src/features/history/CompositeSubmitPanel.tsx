@@ -611,7 +611,7 @@ export function BatchOpsPanel() {
           </p>
         </div>
         <div className="space-y-2 sm:col-span-2">
-          <h3 className="text-xs font-semibold uppercase text-neutral-500">Mass cancel</h3>
+          <h3 className="text-xs font-semibold text-neutral-500">Mass cancel</h3>
           <div className="flex flex-wrap items-end gap-2">
             <Field label="Symbol scope (empty = all open orders)">
               {(id) => (

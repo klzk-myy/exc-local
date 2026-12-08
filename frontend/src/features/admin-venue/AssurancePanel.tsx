@@ -314,7 +314,7 @@ export function AssurancePanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="CCO file id"
           className={inputCls}
-          placeholder="report_id"
+          placeholder="Report id"
           value={ccoFile.id}
           onChange={(e) => {
             setCcoFile({ ...ccoFile, id: e.target.value });
@@ -323,7 +323,7 @@ export function AssurancePanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="CCO filing ref"
           className={inputCls}
-          placeholder="filing_ref"
+          placeholder="Filing ref"
           value={ccoFile.ref}
           onChange={(e) => {
             setCcoFile({ ...ccoFile, ref: e.target.value });

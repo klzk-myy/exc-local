@@ -94,7 +94,7 @@ describe('MarketMakingPage', () => {
     renderApp(<MarketMakingPage />);
     const user = userEvent.setup();
     const panel = await waitFor(() => region('MM programs'));
-    await waitFor(() => expect(within(panel).getByText('ACTIVE')).toBeInTheDocument());
+    await waitFor(() => expect(within(panel).getByText('Active')).toBeInTheDocument());
     await user.click(within(panel).getByRole('button', { name: 'Suspend' }));
     await waitFor(() => {
       const post = calls.find(

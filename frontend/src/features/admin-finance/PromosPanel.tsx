@@ -163,7 +163,7 @@ export function PromosPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Fee tier id"
           className={inputCls}
-          placeholder="fee_tier_id"
+          placeholder="Fee tier id"
           value={form.feeTierId}
           onChange={(e) => {
             setForm({ ...form, feeTierId: e.target.value });
@@ -172,7 +172,7 @@ export function PromosPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Promo maker bps"
           className={inputCls}
-          placeholder="promo_maker_bps"
+          placeholder="Promo maker bps"
           value={form.makerBps}
           onChange={(e) => {
             setForm({ ...form, makerBps: e.target.value });
@@ -181,7 +181,7 @@ export function PromosPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Promo taker bps"
           className={inputCls}
-          placeholder="promo_taker_bps"
+          placeholder="Promo taker bps"
           value={form.takerBps}
           onChange={(e) => {
             setForm({ ...form, takerBps: e.target.value });
@@ -199,7 +199,7 @@ export function PromosPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Promo note"
           className={inputCls}
-          placeholder="note"
+          placeholder="Note"
           value={form.note}
           onChange={(e) => {
             setForm({ ...form, note: e.target.value });

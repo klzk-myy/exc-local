@@ -12,7 +12,7 @@ import { ApiError } from '@/lib/api';
 import { RequireAuth } from '@/features/auth/guards';
 import { useAuthed } from '@/lib/trading/queries';
 import { UnavailablePanel } from '@/lib/input-helpers';
-import { btnGhost, btnPrimary, inputCls, labelCls, tableCls, tdCls, thCls } from '@/lib/ui';
+import { btnGhost, btnPrimary, formatTs, inputCls, labelCls, tableCls, tdCls, thCls } from '@/lib/ui';
 import { ErrorBox } from '@/lib/ui';
 
 import {
@@ -218,7 +218,7 @@ function Detail({ poolId }: { poolId: number }) {
                   <td className={`${tdCls} max-w-40 truncate`}>{e.narrative || '—'}</td>
                   <td className={tdCls}>
                     {e.postedAt
-                      ? new Date(e.postedAt).toLocaleString('en-US', { hour12: false })
+                      ? formatTs(e.postedAt)
                       : '—'}
                   </td>
                 </tr>

@@ -3,6 +3,7 @@
  * deliveries (push-only channel; no REST history exists). Delivery
  * preferences live under Settings → Notifications.
  */
+import { formatTs } from '@/lib/ui';
 import { useEffect } from 'react';
 import { Link } from 'react-router';
 
@@ -73,10 +74,10 @@ export default function InboxPage() {
               <div className="flex items-baseline justify-between gap-3">
                 <p className="text-sm font-medium text-neutral-200">{it.subject}</p>
                 <span className="shrink-0 font-mono text-xs text-neutral-500">
-                  {new Date(it.sentAt).toLocaleString('en-US', { hour12: false })}
+                  {formatTs(it.sentAt)}
                 </span>
               </div>
-              <p className="mt-0.5 text-xs uppercase tracking-wide text-neutral-500">{it.event}</p>
+              <p className="mt-0.5 text-xs text-neutral-500">{it.event}</p>
               <PayloadDetail payload={it.payload} />
             </li>
           ))}

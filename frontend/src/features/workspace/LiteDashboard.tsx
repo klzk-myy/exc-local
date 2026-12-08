@@ -10,7 +10,7 @@ import { useState, type FormEvent } from 'react';
 
 import { apiClient, wsClient } from '@/app/runtime';
 import { useWsStatus, type WsClient } from '@/lib/ws';
-import {
+import { humanToken,
   ErrorBox,
   btnPrimary,
   cardCls,
@@ -194,7 +194,7 @@ export function LiteOrderForm({
           ? 'Submitting…'
           : ws.orderEntryEnabled
             ? `${side === 'BUY' ? 'Buy' : 'Sell'} ${symbol}`
-            : `Order entry locked (${ws.state})`}
+            : `Order entry locked (${humanToken(ws.state)})`}
       </button>
     </form>
   );

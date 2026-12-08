@@ -38,10 +38,16 @@ import { Dec } from '@/lib/decimal/decimal';
 import { useInstrument, useOrders, usePositions } from '@/lib/trading/queries';
 import { isOpenOrder, type Order } from '@/lib/trading/types';
 import { useChannel, type WsClient } from '@/lib/ws';
+import { EmptyState } from '@/lib/ui';
 
 import { ChartOverlays, type OverlayBar } from './ChartOverlays';
 import { getBars, liveKlineToBar } from './udf';
 import { useLwcChart } from './useLwcChart';
+
+/** Sanity floor for bar times (seconds): 1e8 ≈ 1973-03 — predates any
+ * possible FX kline, and cleanly rejects epoch junk and backlog frames
+ * whose open_time_ms actually carried seconds (÷1000 lands ~1970). */
+const MIN_BAR_TIME_S = 1e8;
 
 export interface TradingChartProps {
   symbol: string;
@@ -72,6 +78,10 @@ export default function TradingChart(props: TradingChartProps) {
   const [, setViewTick] = useState(0);
   const [bars, setBars] = useState<OverlayBar[]>([]);
   const bump = () => setViewTick((t) => t + 1);
+  // History fetch state — drives the empty/error overlay; live kline
+  // frames dissolve 'empty' on arrival (bars.length > 0 hides it).
+  const [histState, setHistState] = useState<'loading' | 'ready' | 'empty' | 'error'>('loading');
+  const [retryTick, setRetryTick] = useState(0);
 
   // Shared chart lifecycle (theme/RO/cleanup) — recreated per
   // symbol/interval (interval switch re-keys the canvas AND the kline
@@ -109,13 +119,19 @@ export default function TradingChart(props: TradingChartProps) {
     chart.timeScale().subscribeVisibleLogicalRangeChange(bump);
 
     let live = true;
+    setHistState('loading');
     getBars(api, symbol, interval, { limit: 500 })
       .then((history) => {
         if (!live) return;
         // Drop malformed bars — lwc throws "Value is null"/NaN on
-        // non-finite data rather than skipping it.
-        const clean = history.filter((b) =>
-          [b.time, b.open, b.high, b.low, b.close, b.volume].every(Number.isFinite),
+        // non-finite data rather than skipping it; non-positive prices
+        // are equally unrenderable.
+        const clean = history.filter(
+          (b) =>
+            [b.time, b.open, b.high, b.low, b.close, b.volume].every(Number.isFinite) &&
+            b.time >= MIN_BAR_TIME_S &&
+            b.low > 0 &&
+            b.volume >= 0,
         );
         candles.setData(
           clean.map((b): CandlestickData<UTCTimestamp> => ({
@@ -136,9 +152,11 @@ export default function TradingChart(props: TradingChartProps) {
         setBars(clean.map((b) => ({ openTimeMs: b.time * 1000, time: b.time as UTCTimestamp })));
         // fitContent on an empty series hits lwc's ensureNotNull path.
         if (clean.length > 0) chart.timeScale().fitContent();
+        setHistState(clean.length > 0 ? 'ready' : 'empty');
       })
       .catch(() => {
         /* history unavailable — the live channel still feeds the chart */
+        if (live) setHistState('error');
       });
 
     return () => {
@@ -148,7 +166,7 @@ export default function TradingChart(props: TradingChartProps) {
       volumeRef.current = null;
       setApis(null);
     };
-  }, [chart, api, ws, symbol, interval]);
+  }, [chart, api, ws, symbol, interval, retryTick]);
 
   // Live kline frames → series.update + the overlay bar index — via the
   // shared useChannel binding (ref-stable handler, auto re-subscribe on
@@ -161,7 +179,15 @@ export default function TradingChart(props: TradingChartProps) {
     const bar = liveKlineToBar(k);
     // Closed-market and heartbeat frames can carry non-finite values —
     // lwc throws "Value is null" on them instead of ignoring the frame.
-    if (![bar.time, bar.open, bar.high, bar.low, bar.close, bar.volume].every(Number.isFinite))
+    // Sub-second/epoch times, non-positive lows, and negative volume are
+    // equally unrenderable (a seconds-in-ms-field backlog frame lands at
+    // ~1970 and stretches the axis across 56 years).
+    if (
+      ![bar.time, bar.open, bar.high, bar.low, bar.close, bar.volume].every(Number.isFinite) ||
+      bar.time < MIN_BAR_TIME_S ||
+      bar.low <= 0 ||
+      bar.volume < 0
+    )
       return;
     const time = bar.time as UTCTimestamp;
     candleRef.current?.update({
@@ -269,6 +295,36 @@ export default function TradingChart(props: TradingChartProps) {
         role="img"
         aria-label={`${symbol} ${interval} candlestick chart`}
       />
+      {histState === 'loading' && (
+        <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-neutral-950/60 text-sm text-neutral-500">
+          Loading {interval} history…
+        </div>
+      )}
+      {histState === 'empty' && bars.length === 0 && (
+        <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-neutral-950/60">
+          <EmptyState
+            title={`No ${interval} candles yet`}
+            hint={`${symbol} has no recorded trades on this timeframe. Live bars print here as orders match.`}
+          />
+        </div>
+      )}
+      {histState === 'error' && (
+        <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-neutral-950/60">
+          <EmptyState
+            title="History unavailable"
+            hint="The live channel still updates this chart; only the candle backfill failed."
+            action={
+              <button
+                type="button"
+                onClick={() => setRetryTick((t) => t + 1)}
+                className="rounded bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:bg-neutral-700"
+              >
+                Retry
+              </button>
+            }
+          />
+        </div>
+      )}
       {apis !== null && (
         <ChartOverlays
           chart={apis.chart}

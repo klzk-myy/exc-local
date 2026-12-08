@@ -53,7 +53,7 @@ function OrderExport({ adminApi }: { adminApi: BoundAdminApi }) {
 
   return (
     <div>
-      <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+      <h3 className="mb-1 text-xs font-semibold text-neutral-500">
         Order-record export (RTS 6 Art. 17)
       </h3>
       <div className="flex items-end gap-2">
@@ -118,7 +118,7 @@ function ArchiveStatusView({ adminApi }: { adminApi: BoundAdminApi }) {
 
   return (
     <div>
-      <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+      <h3 className="mb-1 text-xs font-semibold text-neutral-500">
         WAL archive status
       </h3>
       <div className="flex items-end gap-2">

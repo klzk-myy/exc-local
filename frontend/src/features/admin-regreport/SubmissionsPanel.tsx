@@ -253,7 +253,7 @@ export function SubmissionsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Break id"
           className={inputCls}
-          placeholder="break_id"
+          placeholder="Break id"
           value={resolve.id}
           onChange={(e) => {
             setResolve({ ...resolve, id: e.target.value });
@@ -273,7 +273,7 @@ export function SubmissionsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         <input
           aria-label="Break notes"
           className={inputCls}
-          placeholder="notes"
+          placeholder="Notes"
           value={resolve.notes}
           onChange={(e) => {
             setResolve({ ...resolve, notes: e.target.value });

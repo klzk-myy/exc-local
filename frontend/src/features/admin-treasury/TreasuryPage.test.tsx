@@ -164,7 +164,7 @@ describe('TreasuryPage', () => {
     const calls = installFetchMock(BASE);
     renderApp(<TreasuryPage />);
     const nostro = await waitFor(() => region('Nostro operations'));
-    await waitFor(() => expect(within(nostro).getByText('DEFICIT')).toBeInTheDocument());
+    await waitFor(() => expect(within(nostro).getByText('Deficit')).toBeInTheDocument());
     expect(region('Reconciliation')).toBeInTheDocument();
     expect(region('Client money')).toBeInTheDocument();
     expect(region('Treasury')).toBeInTheDocument();

@@ -21,6 +21,7 @@
  *     to: string;               // absolute path matching a feature route
  *     icon?: string;            // icon token resolved by the shell
  *     section: string;          // nav grouping — sections render in SECTION_ORDER
+ *     group?: string;           // optional sub-group inside the section dropdown
  *     order?: number;           // sort key within the section
  *   }
  *
@@ -43,6 +44,7 @@ export interface FeatureNavItem {
   to: string;
   icon?: string;
   section: string;
+  group?: string;
   order?: number;
 }
 

@@ -55,7 +55,7 @@ import { useUiMode, useUiModeStore } from './liteMode';
 import { useTheme } from './theme';
 import { ModeToggle } from './ModeToggle';
 import { LiteDashboard } from './LiteDashboard';
-import './theme.css';
+
 
 // Heavy panels are their own lazy chunks — the workspace shell stays light
 // and panel remounts never lose the order draft (it's a Zustand store).
@@ -205,7 +205,7 @@ function PanelFrame({
         onPointerCancel={endDrag}
         onKeyDown={onKeyDown}
       >
-        <span className="flex min-w-0 select-none items-center text-xs font-semibold uppercase tracking-wide text-neutral-400">
+        <span className="flex min-w-0 select-none items-center text-xs font-semibold text-neutral-400">
           <span className="truncate" title={title}>
             {title}
           </span>

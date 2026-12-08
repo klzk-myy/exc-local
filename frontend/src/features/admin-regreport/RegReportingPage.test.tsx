@@ -95,7 +95,7 @@ describe('RegReportingPage', () => {
     expect(region('Best execution reports')).toBeInTheDocument();
     expect(region('Regime reports')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText('PAIR_MISMATCH')).toBeInTheDocument());
-    await waitFor(() => expect(screen.getByText('NACKED')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Nacked')).toBeInTheDocument());
     for (const c of calls.filter((x) => x.url.includes('/admin/'))) {
       expect(new Headers(c.init?.headers).get('X-Admin-Env')).toBe('dev');
     }

@@ -168,7 +168,7 @@ export function MMProgramsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
           <input
             aria-label="Account filter"
             className={inputCls}
-            placeholder="account_id"
+            placeholder="Account id"
             value={accountFilter}
             onChange={(e) => {
               setAccountFilter(e.target.value);
@@ -182,9 +182,9 @@ export function MMProgramsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
               setStatusFilter(e.target.value);
             }}
           >
-            <option value="">ALL</option>
-            <option value="ACTIVE">ACTIVE</option>
-            <option value="SUSPENDED">SUSPENDED</option>
+            <option value="">All</option>
+            <option value="ACTIVE">Active</option>
+            <option value="SUSPENDED">Suspended</option>
           </select>
           <button
             type="button"
