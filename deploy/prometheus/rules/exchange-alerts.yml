@@ -343,7 +343,7 @@ groups:
         annotations:
           summary: "Edge deny rate >100/s for 5m on {{ $labels.instance }}"
           description: "{{ $value }} denied conn/s — WAF/DDoS controls active at volume; confirm attack shape via 'show table st_req_per_ip' and playbook deploy/edge/ddos-playbook.md."
-          runbook: deploy/edge/ddos-playbook.md
+          runbook: docs/runbooks/edge-denies-sustained.md
 
       # Provider-side WAF block surge — feed is the Logpush exporter.
       - alert: WAFBlocksSurge
@@ -353,7 +353,7 @@ groups:
         annotations:
           summary: "Provider WAF blocks surging ({{ $value }}/s)"
           description: "OWASP-class blocks sustained — verify it's not a legit client regression before it flips to the challenge ladder."
-          runbook: deploy/edge/ddos-playbook.md
+          runbook: docs/runbooks/waf-blocks-surge.md
 
       # Challenge mode under sustained load → possible L7 attack running.
       - alert: WAFChallengesSustained
@@ -363,7 +363,7 @@ groups:
         annotations:
           summary: "WAF challenges sustained at {{ $value }}/s"
           description: "Managed-challenge volume high — L7 flood in progress or over-broad challenge rule; check whitelist coverage."
-          runbook: deploy/edge/ddos-playbook.md
+          runbook: docs/runbooks/waf-challenges-sustained.md
 
       # Volumetric suspicion: ingress byte-rate far above baseline —
       # provider should be absorbing; if this reaches origin, escalate.
@@ -374,4 +374,4 @@ groups:
         annotations:
           summary: "Possible volumetric DDoS — ingress >500MB/s at origin"
           description: "Provider mitigation may be bypassed or saturated; run deploy/edge/ddos-playbook.md (tighten ladders, challenge mode, escalate to provider)."
-          runbook: deploy/edge/ddos-playbook.md
+          runbook: docs/runbooks/edge-ddos-suspected.md

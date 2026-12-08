@@ -188,11 +188,18 @@ func scenarioPGConflict(ctx context.Context, e *env) *Checks {
 // pg_advisory_xact_lock key serializing audit tail reads.
 const auditAppendLockKey int64 = 0x415544495443
 
-// pgAuditRetryScenario proves the §5.40 retry contract deterministically:
-// each audit append attempt is parked on the advisory tail lock while a
-// dedicated conflictor commits an overlapping read/write set, forcing
-// SQLSTATE 40001 on every attempt until the retry budget yields
-// TRANSACTION_CONFLICT_RETRY_EXHAUSTED — a coded retriable-class error.
+// pgAuditRetryScenario proves the conflict contract deterministically on
+// the path that can still reach it: a caller-owned SERIALIZABLE tx +
+// audit.Append (the documented non-AppendAuto entry point). Its first
+// statement is the pg_advisory_xact_lock tail lock — the tx snapshot
+// pins *while parked on it*, so a conflictor that commits mid-block is
+// always concurrent to the attempt → dangerous structure → abort.
+//
+// AppendAuto can no longer produce this state by design: AcquireAppendConn
+// holds the SAME advisory key at session scope across BeginTx, so the
+// append's snapshot can never predate a competitor's commit — appender-
+// vs-appender serializable conflicts are structurally excluded, and the
+// probe asserts exactly-once instead of retry exhaustion there.
 //
 // Gating trick: session-level pg_advisory_lock and the xact-level lock in
 // audit.Append share one lock space. Holding the session key blocks the
@@ -227,83 +234,98 @@ func pgAuditRetryScenario(ctx context.Context, c *Checks, pool *pgxpool.Pool) {
 	}
 	defer unlock()
 
-	// Launch the real AppendAuto (3-attempt §5.40 budget) — it will be
-	// parked on the advisory xact lock the moment it begins.
+	// Launch the raw append path: caller-owned SERIALIZABLE tx whose first
+	// statement is the xact tail lock inside readTail — snapshot pins while
+	// parked on `hold`'s session lock.
 	appendDone := make(chan error, 1)
 	go func() {
-		_, err := audit.AppendAuto(ctx, pool, "fault_probe_blocked", nil, "INSERT", nil)
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			appendDone <- err
+			return
+		}
+		defer conn.Release()
+		tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+		if err != nil {
+			appendDone <- err
+			return
+		}
+		if _, err = audit.Append(ctx, tx, "fault_probe_blocked", nil, "INSERT", nil); err == nil {
+			err = tx.Commit(ctx)
+		}
+		if err != nil {
+			_ = tx.Rollback(ctx)
+		}
 		appendDone <- err
 	}()
 
-	// Per attempt: arm a conflictor, let the blocked attempt's snapshot
-	// predate its commit, then release. Relock immediately afterwards so
-	// the NEXT attempt queues behind our session lock (FIFO grant order).
-	for attempt := 1; attempt <= 3; attempt++ {
-		conf, err := pool.Acquire(ctx)
-		if err != nil {
-			c.ok("pg:conflictor_acquire", false, err.Error())
-			return
-		}
-		txW, err := conf.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-		if err != nil {
-			conf.Release()
-			c.okf("pg:conflictor_begin_%d", false, "err=%v", err)
-			return
-		}
-		var n int64
-		err = txW.QueryRow(ctx, "SELECT count(*) FROM audit_hash_chain").Scan(&n)
-		if err == nil {
-			_, err = txW.Exec(ctx,
-				"UPDATE audit_hash_chain SET table_name = table_name "+
-					"WHERE sequence_num = (SELECT max(sequence_num) FROM audit_hash_chain)")
-		}
-		if err != nil {
-			_ = txW.Rollback(ctx)
-			conf.Release()
-			c.okf("pg:conflictor_arm_%d", false, "err=%v", err)
-			return
-		}
-		time.Sleep(80 * time.Millisecond) // attempt is parked on the lock now
-		err = txW.Commit(ctx)
-		conf.Release()
-		if err != nil {
-			c.okf("pg:conflictor_commit_%d", false, "err=%v", err)
-			return
-		}
-		unlock() // attempt proceeds into the committed conflict -> 40001
-		// Re-acquire before the next attempt's lock request is queued —
-		// blocks until the just-aborted attempt's xact lock is released.
-		if attempt < 3 {
-			if _, err = hold.Exec(ctx, "SELECT pg_advisory_lock($1)", auditAppendLockKey); err != nil {
-				c.okf("pg:relock_%d", false, "err=%v", err)
-				return
-			}
-		}
+	// Arm a conflictor, let the blocked attempt's snapshot predate its
+	// commit, then release the lock so the attempt proceeds into the
+	// committed dangerous structure -> conflict abort.
+	conf, err := pool.Acquire(ctx)
+	if err != nil {
+		c.ok("pg:conflictor_acquire", false, err.Error())
+		return
 	}
+	txW, err := conf.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		conf.Release()
+		c.ok("pg:conflictor_begin", false, err.Error())
+		return
+	}
+	var n int64
+	err = txW.QueryRow(ctx, "SELECT count(*) FROM audit_hash_chain").Scan(&n)
+	if err == nil {
+		_, err = txW.Exec(ctx,
+			"UPDATE audit_hash_chain SET table_name = table_name "+
+				"WHERE sequence_num = (SELECT max(sequence_num) FROM audit_hash_chain)")
+	}
+	if err != nil {
+		_ = txW.Rollback(ctx)
+		conf.Release()
+		c.ok("pg:conflictor_arm", false, err.Error())
+		return
+	}
+	time.Sleep(150 * time.Millisecond) // attempt is parked on the lock now
+	err = txW.Commit(ctx)
+	conf.Release()
+	if err != nil {
+		c.ok("pg:conflictor_commit", false, err.Error())
+		return
+	}
+	unlock() // attempt proceeds into the committed conflict -> abort
 
 	var aErr error
 	select {
 	case aErr = <-appendDone:
 	case <-time.After(15 * time.Second):
-		c.ok("pg:appendauto_terminated", false, "AppendAuto never returned")
+		c.ok("pg:append_terminated", false, "raw Append never returned")
 		return
 	}
-	c.okf("pg:appendauto_coded",
-		aErr != nil && errCode(aErr) == "TRANSACTION_CONFLICT_RETRY_EXHAUSTED",
-		"err=%v code=%q", aErr, errCode(aErr))
-	c.okf("pg:exhaustion_wraps_40001", pgCode(aErr) == "40001",
-		"cause sqlstate=%q err=%v", pgCode(aErr), aErr)
-	// Severity classification: retry-exhausted conflicts are L2 boundary
-	// rejects (fail-closed default), surfaced to the client as a coded error.
-	c.okf("pg:exhaustion_severity_L2",
+	// The blocked attempt must surface a coded retriable-class conflict —
+	// 40001 serialization failure or 23505 sequence_num tail race — never a
+	// silent commit over the stale snapshot and never a bare sqlstate.
+	code, sqlstate := errCode(aErr), pgCode(aErr)
+	c.okf("pg:append_conflict_coded",
+		aErr != nil && (specSQLSTATERetryable[sqlstate] || code == "TRANSACTION_CONFLICT_RETRY_EXHAUSTED"),
+		"err=%v code=%q sqlstate=%q", aErr, code, sqlstate)
+	c.okf("pg:conflict_severity_L2",
 		excerrors.SeverityOf(aErr) == excerrors.SeverityL2,
 		"severity=%s", excerrors.SeverityOf(aErr))
 
-	// Zero partial mutation: no half-written chain row survived the 3 aborts.
+	// Zero partial mutation: the aborted append left no chain row.
 	var chainAfter int64
 	_ = pool.QueryRow(ctx, "SELECT count(*) FROM audit_hash_chain").Scan(&chainAfter)
 	c.okf("pg:chain_rowcount_unchanged", chainAfter == chainBefore,
 		"rows %d -> %d", chainBefore, chainAfter)
+
+	// Exactly-once afterwards: AppendAuto (session-locked design) appends
+	// cleanly on the intact chain — the loser aborted, the chain verifies.
+	if _, err := audit.AppendAuto(ctx, pool, "fault_probe_recovered", nil, "INSERT", nil); err != nil {
+		c.okf("pg:appendauto_recovers", false, "err=%v", err)
+	} else {
+		c.ok("pg:appendauto_recovers", true, "")
+	}
 
 	// Concurrent-append storm on the REAL AppendAuto path. The advisory
 	// lock serializes the critical section, but SIREAD predicate locks

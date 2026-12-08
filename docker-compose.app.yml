@@ -21,8 +21,10 @@
 # is not supported.
 #
 # Supervision mapping (supervisord still required? No — for daemons running
-# here): compose `restart: unless-stopped` + per-service `healthcheck`
-# replaces supervisord/PID files. Only PTP (ptp4l/phc2sys) stays host-only —
+# here): per-service `healthcheck` + compose lifecycle replaces
+# supervisord/PID files. restart: "no" everywhere (2026-11-09 ops ruling —
+# manual start/stop only; supersedes unless-stopped crash/boot auto-restart).
+# Only PTP (ptp4l/phc2sys) stays host-only —
 # it needs the hardware clock; docker mode uses the software-clock fallback
 # per spec §19.13.4, exactly like bare-metal dev.
 #
@@ -54,8 +56,24 @@ x-go-env: &go-env
   EXC_CH_DATABASE: ${EXC_CH_DATABASE:-exchange_analytics}
   EXC_CH_USER: ${EXC_CH_USER:-exchange}
   EXC_CH_PASSWORD: ${EXC_CH_PASSWORD:-exchange_dev}
-  EXC_DOCS_SECRET: ${EXC_DOCS_SECRET:-}
+  EXC_DOCS_SECRET: ${EXC_DOCS_SECRET:-dev-docs-secret-not-for-prod}
   EXC_SENDER_BIC: ${EXC_SENDER_BIC:-EXCHUS33}
+  # devs3 local object store (compose service below, loopback-only) —
+  # reports/comms/KYC/WAL-archive integrations get a working endpoint in
+  # dev instead of the fail-closed "no object store" degraded mode.
+  EXC_S3_ENDPOINT: ${EXC_S3_ENDPOINT:-http://127.0.0.1:4599}
+  EXC_S3_REGION: ${EXC_S3_REGION:-dev-local}
+  EXC_S3_ACCESS_KEY_ID: ${EXC_S3_ACCESS_KEY_ID:-dev-access}
+  EXC_S3_SECRET_ACCESS_KEY: ${EXC_S3_SECRET_ACCESS_KEY:-dev-secret}
+  EXC_REPORTS_S3_BUCKET: ${EXC_REPORTS_S3_BUCKET:-dev-reports}
+  EXC_COMMS_S3_BUCKET: ${EXC_COMMS_S3_BUCKET:-dev-comms}
+  EXC_KYC_S3_BUCKET: ${EXC_KYC_S3_BUCKET:-dev-kyc}
+  EXC_S3_WAL_BUCKET: ${EXC_S3_WAL_BUCKET:-dev-wal-archive}
+  # Tax-reporting venue identity — dev fixture values so the §20.3.10
+  # tax routes serve instead of fail-closed 503.
+  EXC_TAX_VENUE_NAME: ${EXC_TAX_VENUE_NAME:-EXC DEV VENUE}
+  EXC_TAX_VENUE_IN: ${EXC_TAX_VENUE_IN:-DEV-TAX-ID-000}
+  EXC_TAX_VENUE_COUNTRY: ${EXC_TAX_VENUE_COUNTRY:-US}
   # Task 5.3.29: honor X-Forwarded-For so the Vite dev proxy's per-route
   # synthetic XFF (10.90.x.x buckets) reaches the rate limiter — without
   # this every public-tier route shares the single loopback bucket.
@@ -72,6 +90,15 @@ x-go-env: &go-env
   # (analytics/compliance order-lifecycle + BookSnapshot subjects).
   EXC_MARKETDATA_SOURCE: ${EXC_MARKETDATA_SOURCE:-jetstream}
   EXC_MARKETDATA_TRADES_SOURCE: ${EXC_MARKETDATA_TRADES_SOURCE:-jetstream}
+  # Block-tape notional floor (USD) — empty keeps the $1M default
+  # (stats.go); dev sets it low in .env to exercise block_trades_tape.
+  EXC_MARKETDATA_BLOCK_MIN_USD: ${EXC_MARKETDATA_BLOCK_MIN_USD:-}
+  # Block-tape publication delay — empty keeps the MiFID II 15m default;
+  # dev sets seconds in .env so the tape is observable without a wait.
+  EXC_MARKETDATA_BLOCK_DELAY: ${EXC_MARKETDATA_BLOCK_DELAY:-}
+  # Greeks vol seam — empty freezes frames on the missing-vol contract
+  # (producers.go); dev pins the IVSurface SurfaceATMOnly rung, e.g. 0.08.
+  EXC_MARKETDATA_GREEKS_ATM_VOL: ${EXC_MARKETDATA_GREEKS_ATM_VOL:-}
   EXC_RECOVERY_IPC_BASE: ${SHM_BASE:-exchange_ipc}
   # instrument_id → symbol map for the marketdata decoder — sourced from
   # dev.env (mirrors the PG instruments seed); unset leaves every engine
@@ -90,7 +117,7 @@ x-go-common: &go-common
   volumes:
     - /dev/shm:/dev/shm
   environment: *go-env
-  restart: unless-stopped
+  restart: "no"
 
 # Stage-2 engine anchor — must live OUTSIDE services: or compose
 # instantiates it as a real container whose default CMD is a ninth
@@ -102,7 +129,7 @@ x-engine-common: &engine-common
   network_mode: host
   volumes:
     - /dev/shm:/dev/shm
-    - ${WAL_DIR:-wal-data}:/var/lib/exchange/wal
+    - ${WAL_DIR:?WAL_DIR unset — run via deploy/scripts/dev_stack.sh (never bare compose; see MEMORY.md)}:/var/lib/exchange/wal
     - snapshots-data:/var/lib/exchange/snapshots
   environment:
     EXC_REDIS_ADDR: ${REDIS_ADDR:-127.0.0.1:16379}
@@ -115,7 +142,7 @@ x-engine-common: &engine-common
     nats-1:
       condition: service_started
   stop_grace_period: 30s # snapshot + WAL fsync on SIGTERM; mid-flush SIGKILL forces a slow recovery replay
-  restart: unless-stopped
+  restart: "no"
 
 services:
   # ── Stage 1 — IPC foundation (EXC_ENGINE_MODE=docker) ────────────────────
@@ -136,12 +163,15 @@ services:
     # The vendored binary takes Java-style -D properties, not the systemd
     # unit's --aeron-dir long flags (--aeron-dir exits "invalid option").
     command: ["-Daeron.dir=${AERON_DIR:-/dev/shm/aeron-exchange}"]
-    restart: unless-stopped
+    restart: "no"
 
   watchdogd:
     <<: *go-common
     volumes:
       - /dev/shm:/dev/shm
+      # Same WAL dir the engines write — watchdogd stats this fs for the
+      # wal-filesystem metric; without the mount it WARNs every poll.
+      - ${WAL_DIR:?WAL_DIR unset — run via deploy/scripts/dev_stack.sh (never bare compose; see MEMORY.md)}:/var/lib/exchange/wal
     # Flags mirror daemon_cmd(watchdogd); -metrics binds all interfaces so
     # the healthcheck + host scrapes reach it (host default is 127.0.0.1).
     command: ["/app/bin/watchdogd", "-redis-addr", "${REDIS_ADDR:-127.0.0.1:16379}", "-aeron-dir", "${AERON_DIR:-/dev/shm/aeron-exchange}", "-metrics", "0.0.0.0:9110", "-ptp=false", "-ptp-expected=false", "-no-demote"]
@@ -161,7 +191,7 @@ services:
       timeout: 3s
       retries: 3
       start_period: 20s
-    restart: unless-stopped
+    restart: "no"
 
   # ── Stage 2 — core matching engine shards 0-7 (EXC_ENGINE_MODE=docker) ──
   # The readiness probe requires EVERY shard declared in config/sharding.yaml
@@ -170,30 +200,39 @@ services:
   # daemon_cmd(matching-engine-N) in dev_stack.sh; each engine owns
   # $WAL_DIR/<shard>/ (per-shard flock — shared volume is safe).
   # Engine fields come from the top-level x-engine-common anchor.
+  #
+  # OPS — listing a non-static-map instrument: the shard map hashes
+  # unlisted symbols to elastic shards 4-7 (config/sharding.yaml). The
+  # owning engine must carry the instrument in its -curve list
+  # (-curve <primary>,<id>,... -curve-symbols <sym>,...) or orders
+  # dispatch to a ring with no book: PG marks ACTIVE, nothing journals,
+  # and the reconciler flags pg_vs_wal phantoms (seen live — FWD/SWP/
+  # NDF/OPT wired below on shards 6/5/7/6). -snap-dir must point at the
+  # mounted volume or snapshots land in CWD and L2 rebase has no anchor.
   matching-engine:
     <<: *engine-common
-    command: ["-shard", "0", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
+    command: ["-shard", "0", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-snap-dir", "/var/lib/exchange/snapshots", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
   matching-engine-1:
     <<: *engine-common
-    command: ["-shard", "1", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
+    command: ["-shard", "1", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-snap-dir", "/var/lib/exchange/snapshots", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
   matching-engine-2:
     <<: *engine-common
-    command: ["-shard", "2", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
+    command: ["-shard", "2", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-snap-dir", "/var/lib/exchange/snapshots", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
   matching-engine-3:
     <<: *engine-common
-    command: ["-shard", "3", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
+    command: ["-shard", "3", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-snap-dir", "/var/lib/exchange/snapshots", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
   matching-engine-4:
     <<: *engine-common
-    command: ["-shard", "4", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
+    command: ["-shard", "4", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-snap-dir", "/var/lib/exchange/snapshots", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
   matching-engine-5:
     <<: *engine-common
-    command: ["-shard", "5", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
+    command: ["-shard", "5", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-snap-dir", "/var/lib/exchange/snapshots", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-curve", "1,126", "-curve-symbols", "EUR/USD,EURUSDSWP", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
   matching-engine-6:
     <<: *engine-common
-    command: ["-shard", "6", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
+    command: ["-shard", "6", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-snap-dir", "/var/lib/exchange/snapshots", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-curve", "1,125,128", "-curve-symbols", "EUR/USD,EURUSDFWD,EURUSDOPT", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
   matching-engine-7:
     <<: *engine-common
-    command: ["-shard", "7", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
+    command: ["-shard", "7", "-ipc-base", "${SHM_BASE:-exchange_ipc}", "-wal-dir", "/var/lib/exchange/wal", "-snap-dir", "/var/lib/exchange/snapshots", "-redis", "${REDIS_ADDR:-127.0.0.1:16379}", "-symbol", "EUR/USD", "-instrument-id", "1", "-curve", "1,127", "-curve-symbols", "EUR/USD,USDBRLNDF", "-dev-all-accounts", "-idle-sleep-ns", "${EXC_ENGINE_IDLE_NS:-100000}", "-tick-interval-ns", "${EXC_ENGINE_TICK_NS:-50000000}"]
 
   # Cross-shard ctl relay (Phase-3 Task 4, spec §2.2a): Aeron IPC is
   # point-to-point per channel alias, so dst_shard ctl frames only reach
@@ -351,6 +390,28 @@ services:
       redis-primary:
         condition: service_healthy
 
+  # Phase-20 Task 20.3.13 — daily 23:59 UTC balance_snapshots writer
+  # (per-account SHA-256 hash chain; spec §16.7, migration 093). Was
+  # only scheduled in the k8s CronJob — the dev stack runs the same
+  # daemon so /account/snapshots is a live surface. -once for an
+  # immediate build: docker compose ... run --rm snapshot-builder \
+  #   /app/bin/snapshot_builder -once
+  snapshot-builder:
+    <<: *go-common
+    command: ["/app/bin/snapshot_builder"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Filesystem-backed S3-compatible dev store — gives the reports/comms/
+  # KYC/WAL-archive seams a real endpoint without AWS (see
+  # services/cmd/devs3). Loopback-only; buckets auto-create on PUT.
+  devs3:
+    <<: *go-common
+    command: ["/app/bin/devs3", "-listen", "127.0.0.1:4599", "-root", "/var/lib/devs3"]
+    volumes:
+      - devs3-data:/var/lib/devs3
+
   # ── Stage 5 — client edge gateways ────────────────────────────────────────
   admin:
     <<: *go-common
@@ -375,11 +436,35 @@ services:
       # Fail-closed loader (wiring.go): point at the in-image doc so the
       # endpoint never silently degrades when a mount is absent.
       EXC_VDP_POLICY_PATH: /app/content/security/policy.md
+      # Engine WAL root — same mount the engines write; required by the
+      # boot-time missing-fill recovery and hourly reconciliation scans
+      # (reconciliation.go defaults /wal which is unmounted here → the
+      # scan failed every boot and journaled fills were never recovered).
+      EXC_WAL_ROOT: /var/lib/exchange/wal
+      # Dev sanctions fixtures (OFAC/EU/UK/UN/PEP) — wires the screening
+      # seam so STANDARD-tier funding reviews don't fail closed.
+      EXC_SANCTIONS_LIST_DIR: /app/security/sanctions-dev
+      # ERP nightly-export adapter — filesystem drop dir in dev (the
+      # webhook/SFTP transports stay env-gated for real endpoints).
+      EXC_ERP_DROP_DIR: /app/erp-drop
+      # CWD is / (image has no WORKDIR) — the ./config/… search path in
+      # internal/config/sharding.go can't reach the mount below, so pin
+      # the canonical map explicitly.
+      EXC_SHARDING_CONFIG: /app/config/sharding.yaml
     volumes:
       - /dev/shm:/dev/shm
       # Repo docs served by the gateway (VDP policy, legal markdown) —
       # bind-mounted so edits hot-apply without an image rebuild.
       - ./content:/app/content:ro
+      # Canonical shard map — the boot cache-warm unit loads
+      # ./config/sharding.yaml relative to CWD (/app); without the mount
+      # the shard_map unit degrades to Redis-only.
+      - ./config/sharding.yaml:/app/config/sharding.yaml:ro
+      - ./deploy/security/sanctions-dev:/app/security/sanctions-dev:ro
+      - ./deploy/erp-drop:/app/erp-drop:rw
+      # Engine WAL journals (read-only — the gateway only scans them for
+      # journaled-fill recovery / reconciliation; engines own writes).
+      - ${WAL_DIR:?WAL_DIR unset — run via deploy/scripts/dev_stack.sh (never bare compose; see MEMORY.md)}:/var/lib/exchange/wal:ro
     depends_on:
       matching-engine:
         condition: service_started
@@ -432,9 +517,9 @@ services:
       timeout: 3s
       retries: 3
       start_period: 20s
-    restart: unless-stopped
+    restart: "no"
 
 volumes:
-  wal-data:
   snapshots-data:
   ch-spool:
+  devs3-data:

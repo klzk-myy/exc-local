@@ -317,6 +317,15 @@ cmd_query() {
                  ON true
                WHERE l.partition_name = '$SEED_PARTITION'
                GROUP BY l.partition_name, l.status, l.row_count, c.cold_rows"
+    log "Q5 analytics tier via exchange_ch: CH trades x PG accounts"
+    trino_sql "SELECT t.trade_id, from_utf8(t.symbol) AS symbol,
+                      a.account_type, t.qty
+               FROM exchange_ch.exchange_analytics.trades t
+               JOIN exchange_pg.public.accounts a
+                 ON a.id = t.taker_account_id
+               GROUP BY t.trade_id, t.symbol, a.account_type, t.qty
+               ORDER BY t.trade_id DESC
+               LIMIT 5"
 }
 
 cmd_down() {

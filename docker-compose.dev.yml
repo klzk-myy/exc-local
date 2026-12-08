@@ -10,6 +10,10 @@ x-redis-common: &redis-common
   # Shutdown save + final AOF fsync must finish before docker escalates
   # to SIGKILL; the 10s default is too tight under a populated dev set.
   stop_grace_period: 20s
+  # restart: "no" (2026-11-09 ops ruling — manual start/stop only; supersedes
+  # unless-stopped: stack no longer returns on daemon/host restart — bring it
+  # up via deploy/scripts/dev_stack.sh).
+  restart: "no"
   volumes:
     - ./deploy/redis/redis.conf:/etc/redis/redis.conf:ro
   sysctls:
@@ -20,6 +24,7 @@ x-nats-common: &nats-common
   command: ["-c", "/etc/nats/nats.conf"]
   # JetStream flushes pending acks/stream state on SIGTERM.
   stop_grace_period: 15s
+  restart: "no"
 
 services:
   postgres:
@@ -42,6 +47,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    restart: "no"
 
   redis-primary:
     <<: *redis-common
@@ -103,6 +109,7 @@ services:
       default: {}
       redis-ha:
         ipv4_address: 10.99.0.21
+    restart: "no"
 
   redis-sentinel-2:
     image: redis:7.2-alpine
@@ -116,6 +123,7 @@ services:
       default: {}
       redis-ha:
         ipv4_address: 10.99.0.22
+    restart: "no"
 
   redis-sentinel-3:
     image: redis:7.2-alpine
@@ -129,6 +137,7 @@ services:
       default: {}
       redis-ha:
         ipv4_address: 10.99.0.23
+    restart: "no"
 
   # Second Redis instance for cache keys that need eviction (volatile-lru).
   # Coordination keys live on the noeviction primary topology only (remediation #35).
@@ -145,6 +154,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    restart: "no"
 
   clickhouse:
     image: clickhouse/clickhouse-server:25.8-alpine
@@ -172,6 +182,7 @@ services:
       retries: 20
     ulimits:
       nofile: 262144
+    restart: "no"
 
   nats-1:
     <<: *nats-common
@@ -228,6 +239,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 60s
+    restart: "no"
 
   # --------------------------------------------------------------------------
   # waf — OWASP CRS payload-inspection tier (Task 9.3.13). Intentionally NOT
