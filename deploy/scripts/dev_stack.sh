@@ -52,6 +52,8 @@
 #   EXC_APP_COMPOSE=path        app compose file (default docker-compose.app.yml)
 #   EXC_ENGINE_IMAGE / EXC_GO_IMAGE / EXC_AERON_IMAGE / EXC_FRONTEND_IMAGE
 #                     image tags (default exc-*:local)
+#   EXC_BUILD_NETWORK docker build --network value (default empty = docker
+#                     default; use "host" when BuildKit bridge DNS is broken)
 # =============================================================================
 set -uo pipefail
 
@@ -271,11 +273,13 @@ build_images() {
   local df
   for df in engine go aeron frontend; do
     info "docker build deploy/docker/Dockerfile.$df"
+    local net_args=()
+    [[ -n "$EXC_BUILD_NETWORK" ]] && net_args=(--network "$EXC_BUILD_NETWORK")
     case "$df" in
-      engine)   docker build -t "$ENGINE_DOCKER_IMAGE"   -f "$REPO/deploy/docker/Dockerfile.engine"   "$REPO" || return 1 ;;
-      go)       docker build -t "$GO_DOCKER_IMAGE"       -f "$REPO/deploy/docker/Dockerfile.go"       "$REPO" || return 1 ;;
-      aeron)    docker build -t "$AERON_DOCKER_IMAGE"    -f "$REPO/deploy/docker/Dockerfile.aeron"    "$REPO" || return 1 ;;
-      frontend) docker build -t "$FRONTEND_DOCKER_IMAGE" -f "$REPO/deploy/docker/Dockerfile.frontend" "$REPO" || return 1 ;;
+      engine)   docker build "${net_args[@]}" -t "$ENGINE_DOCKER_IMAGE"   -f "$REPO/deploy/docker/Dockerfile.engine"   "$REPO" || return 1 ;;
+      go)       docker build "${net_args[@]}" -t "$GO_DOCKER_IMAGE"       -f "$REPO/deploy/docker/Dockerfile.go"       "$REPO" || return 1 ;;
+      aeron)    docker build "${net_args[@]}" -t "$AERON_DOCKER_IMAGE"    -f "$REPO/deploy/docker/Dockerfile.aeron"    "$REPO" || return 1 ;;
+      frontend) docker build "${net_args[@]}" -t "$FRONTEND_DOCKER_IMAGE" -f "$REPO/deploy/docker/Dockerfile.frontend" "$REPO" || return 1 ;;
     esac
   done
   ok "images built"
