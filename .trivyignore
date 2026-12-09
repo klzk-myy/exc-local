@@ -1,40 +1,14 @@
 # .trivyignore — accepted CVE exceptions for Trivy scans (Phase-01.5
 # Task 1.5.3.4 supply-chain gate; spec §19.2).
 #
-# Policy: this file is loaded automatically by every `trivy` invocation and
-# applies globally to all scan targets. Therefore ONLY entries that cannot be
-# path-scoped belong here (OS packages inside upstream base images). Findings
-# in third-party Go binaries are suppressed with per-path scoping in
-# .trivyignore.yaml — loaded by scripts/ci/scan_images.sh via --ignorefile —
-# so the same CVE in a binary WE build still fails the gate.
+# Policy: this file is loaded automatically by ordinary `trivy` invocations
+# and applies globally to all scan targets. Therefore entries are allowed
+# only when a finding is genuinely unremediable in the repo and the exception
+# carries the affected target, the reason local remediation is impossible,
+# and a review trigger. Entries without justification are defects.
 #
-# Every entry MUST carry: target, reason it cannot be remediated by us, and a
-# review trigger. Entries without justification are defects.
-#
-# ─────────────────────────────────────────────────────────────────────────────
-# nats:2.11-alpine + clickhouse/clickhouse-server:25.8-alpine (docker-compose
-# dev infra). Alpine openssl 3.5.6/3.5.7-r0 → fixed in 3.5.8-r0; the alpine
-# pkg inside these upstream images is only rebuilt when upstream republishes
-# the tag. Dev-infra only — never shipped as a production artifact.
-# REVIEW: on every compose base-image tag bump, or 2026-12-27 at latest.
-CVE-2026-14456   # openssl DoS via unbounded memory (libcrypto3/libssl3) — upstream alpine, fixed 3.5.8-r0
-CVE-2026-45447   # openssl heap UAF in PKCS7_verify (libcrypto3/libssl3) — upstream alpine, fixed 3.5.7-r0
-
-# libexpat1 inside postgres:16-bookworm (dev postgres image +
-# deploy/postgres/Dockerfile). Debian tracker marks these fixed at
-# 2.5.0-1+deb12u4, but bookworm-security still only publishes deb12u3 —
-# --only-upgrade confirmed candidate=deb12u3. Suppressed pending Debian
-# publication to bookworm-security.
-# REVIEW: on every postgres:16-bookworm base repull, or 2026-12-27 latest.
-CVE-2024-28757   # expat XML Entity Expansion — bookworm pkg not yet published
-CVE-2025-59375   # expat large dynamic allocations — bookworm pkg not yet published
-CVE-2026-25210   # expat integer overflow info disclosure — bookworm pkg not yet published
-CVE-2026-45186   # expat DoS via crafted XML — bookworm pkg not yet published
-CVE-2026-66046   # expat quadratic-complexity DoS — bookworm pkg not yet published
-CVE-2026-93990   # expat UTF-16 XML injection — bookworm pkg not yet published
-
-# openssl inside redis:7.2-alpine (compose dev redis). Alpine pkg fixed at
-# 3.3.7-r2; the upstream tag has not been republished with it yet.
-# REVIEW: on redis:7.2-alpine tag bump, or 2026-12-27 latest.
-CVE-2026-75804   # openssl QUIC flow-control DoS (libcrypto3/libssl3) — upstream alpine
-CVE-2026-84782   # openssl DTLS retransmission info disclosure — upstream alpine
+# No active exceptions (2026-12-09): the dev infrastructure images are now
+# remediated directly — Postgres rebuilds gosu and upgrades Debian packages,
+# Redis/ClickHouse apply Alpine security updates, Trino rebuilds its launcher
+# and drops unused vulnerable plugin trees, and NATS uses the scratch image.
+# Keep this file empty unless a future finding cannot be fixed locally.
