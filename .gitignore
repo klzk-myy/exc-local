@@ -81,6 +81,7 @@ coverage.out
 *.coverprofile
 *.prof
 perf.data*
+gmon.out
 
 # C++ objects + core dumps (vendored .a libs in core/third_party stay tracked)
 *.o
