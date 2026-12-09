@@ -5,7 +5,7 @@
 // `exchange/` prefix makes `exchange/internal/...` importable).
 module exchange/tests/load
 
-go 1.26.8
+go 1.26.9
 
 require (
 	exchange v0.0.0
@@ -13,6 +13,6 @@ require (
 	github.com/gorilla/websocket v1.5.3
 )
 
-require golang.org/x/sys v0.48.0 // indirect
+require golang.org/x/sys v0.49.0 // indirect
 
 replace exchange => ../../services

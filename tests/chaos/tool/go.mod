@@ -5,7 +5,7 @@
 // visibility rule for exchange/internal/... imports.
 module exchange/tests/chaos
 
-go 1.26.8
+go 1.26.9
 
 require (
 	exchange v0.0.0
@@ -39,9 +39,9 @@ require (
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
 	github.com/redis/go-redis/v9 v9.7.3 // indirect
 	github.com/shopspring/decimal v1.4.0 // indirect
-	golang.org/x/sync v0.23.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
-	golang.org/x/text v0.42.0 // indirect
+	golang.org/x/sync v0.24.0 // indirect
+	golang.org/x/sys v0.49.0 // indirect
+	golang.org/x/text v0.43.0 // indirect
 )
 
 replace exchange => ../../../services

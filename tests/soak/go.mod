@@ -9,13 +9,13 @@
 // prefix, `exchange/internal/ipc` would be unimportable from tests/.
 module exchange/tests/soak
 
-go 1.26.8
+go 1.26.9
 
 require (
 	exchange v0.0.0
 	github.com/google/flatbuffers v1.12.1
 )
 
-require golang.org/x/sys v0.48.0 // indirect
+require golang.org/x/sys v0.49.0 // indirect
 
 replace exchange => ../../services
