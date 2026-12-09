@@ -50,7 +50,7 @@ balance mutations · fail-closed zero-loss pessimism (spec §2.7) · degradation
 | Frontend | React 18 + TypeScript, Vite, Vitest, Playwright e2e |
 | Data | PostgreSQL 16 + pg_partman · Redis 7 (Sentinel HA + cache instance) · ClickHouse · Trino · S3 archives |
 | Messaging | Aeron / shared memory (hot path) · NATS JetStream (event backbone) |
-| Infra | docker-compose dev stack · K8s (deploy/k8s, 28 manifests) · bare-metal (deploy/baremetal) · docker (4 images) · systemd · Ansible · PTP · multi-region DR · WAF · Grafana · Prometheus · Trino |
+| Infra | docker-compose dev stack · K8s (deploy/k8s, 28 manifests) · bare-metal (deploy/baremetal) · app-runtime docker (4 images) + hardened dev-infra image builds · systemd · Ansible · PTP · multi-region DR · WAF · Grafana · Prometheus · Trino |
 
 ## Repository layout
 

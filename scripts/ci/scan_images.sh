@@ -5,9 +5,10 @@
 #   trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
 #
 # Sources:
-#   1. Every tracked Dockerfile (currently deploy/postgres/Dockerfile) is
-#      docker-built locally and scanned — so findings include packages the
-#      Dockerfile itself adds (e.g. postgresql-16-partman), not just the base.
+#   1. Every tracked Dockerfile is docker-built locally and scanned — so findings
+#      include packages the Dockerfile itself adds or rebuilds (for example
+#      postgresql-16-partman and the patched gosu/launcher binaries), not just
+#      the base image.
 #   2. `docker compose -f <file> config` resolves every service image from
 #      docker-compose*.yml (anchors/extensions resolved); pullable images are
 #      scanned, build-defined services are covered by (1).
