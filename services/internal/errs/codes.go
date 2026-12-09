@@ -1,13 +1,13 @@
 // Embedded spec §23 error-code table (Task 5.3.21).
 //
-// The rows below transcribe the §23 registry table in
-// docs/Specification - Complete Exchange System Suite.md (192 table rows)
-// plus the §27.1-matrix-resident codes the owner-resolvability rule
-// accepts via the alternate branch — 198 emitted codes total; count
-// updated with the Phase-18 Tasks 18.3.7/18.3.10/18.3.13 landings —
-// historical remediation counts noted in spec §23's
-// registration-history paragraph). specRow extracts the machine-useful
-// fields from the
+// The rows below carry the spec-backed registry corpus: 202 physical §23
+// registry rows in docs/Specification - Complete Exchange System Suite.md
+// plus 5 §27.1-matrix-resident codes the owner-resolvability rule accepts
+// via the alternate branch — 207 spec-backed entries total. A further 72
+// append-only gateway-local rows follow in localCodes, for an embedded
+// registry total of 279 entries (2026-12-08 count; historical remediation
+// counts remain noted in spec §23's registration-history paragraph).
+// specRow extracts the machine-useful fields from the
 // spec's prose description at load time:
 //   - Owner:        first "Phase-NN Task N.N.N" (or bare "Phase-NN")
 //     citation in the description, when present.
@@ -78,14 +78,17 @@ func specRow(code string, httpStatus int, desc string) CodeDef {
 
 // localRow builds a CodeDef for a code emitted by the gateway but not (yet)
 // carrying a spec §23 row. Spec=false flags it for the docs-drift check: the
-// long-term fix is a §23 row, not deletion. Currently unused — remediation #44
-// registered all emitted codes into §23 — but retained for future emissions.
+// long-term fix is a §23 row, not deletion. The current 72-row local tail is
+// append-only; several entries are spec-cited outside §23 (especially §27.1)
+// and remain local only because the physical §23 table has not yet been
+// retranscribed.
 func localRow(code string, httpStatus int, owner, desc string) CodeDef {
 	return CodeDef{Code: code, HTTPStatus: httpStatus, Description: desc,
 		Owner: owner, Spec: false}
 }
 
-// specCodes is the verbatim spec §23 table (207 rows).
+// specCodes is the spec-backed corpus: 202 physical §23 table rows plus
+// 5 §27.1-matrix-resident rows (207 entries).
 var specCodes = []CodeDef{
 	specRow("INVALID_REQUEST", 400, "Malformed request body (Phase-05 Task 5.3.29 API Gateway & Load Balancer — centralized OpenAPI-schema request validation; remediation #19)"),
 	specRow("UNAUTHORIZED", 401, "Missing or invalid auth token (Phase-05 Task 5.3.26 WebSocket Authentication Upgrade & In-Flight Token Renewal; REST JWT/OAuth per spec §8.4; remediation #19)"),
@@ -303,15 +306,12 @@ var specCodes = []CodeDef{
 	specRow("INSUFFICIENT_COHORT", 422, "Marketing-consent cohort aggregate below the 100-record anonymity floor; the cohort row is suppressed rather than emitted (spec §16.11, Phase-20 Task 20.3.16; §24 #381)"),
 }
 
-// localCodes are emitted by the gateway but carry no spec §23 row yet.
-// Spec=false marks them for the docs-drift check — each needs a §23 row.
-// As of remediation #44 the slice was empty; Phase-19 Task 19.3.12 adds
-// three codes that ARE spec-cited but were never transcribed into §23:
-// INSUFFICIENT_MARGIN is named verbatim in §13.9 item 2(c) (HTTP 409) and
-// the §27.1 Internal Position Transfers matrix row carries
-// POSITION_TRANSFER_FAILED / TRANSFER_INSUFFICIENT (400, L2). They land
-// here (append-only) rather than as specRows because the §23 transcription
-// count is pinned by tests; the spec-side fix is a §23 row add.
+// localCodes are emitted by the gateway but carry no physical spec §23 row
+// yet. Spec=false marks them for the docs-drift check — each needs a §23 row.
+// The tail is append-only and currently 72 rows. Some rows are spec-cited
+// outside §23 (for example §27.1 matrix rows or prose sections) but stay
+// local because the §23 transcription count is pinned by tests; the
+// spec-side fix is explicit §23 transcription, not deletion.
 var localCodes = []CodeDef{
 	localRow("INSUFFICIENT_MARGIN", 409, "Phase-19 Task 19.3.12",
 		"Position transfer aborted atomically: destination account lacks free balance for required initial margin (spec §13.9 item 2(c), remediation #38)"),

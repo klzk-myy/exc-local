@@ -4735,4 +4735,29 @@ This specification defines a **complete production-grade FOREX exchange system s
    - Retail Introducing Broker (IB) multi-tier commissions deferred.
    - RFQ, RFS, indicative quotes, and last-look liquidity models strictly excluded per FX Global Code Principle 17.
 
+### 27.5 Implementation Ruling: Submit-Ack Admission Verdict (2026-12-08)
+
+Order admission is **not fire-and-forget**. After every admission gate passes,
+the matching core first durably journals the accepted `ORDER_NEW` row and then
+emits `OrderAck` (`EventType_OrderAck=12`) carrying that row's `wal_seq`. The
+wire union remains append-only: new discriminators may only be appended, and
+consumers must ignore unknown future variants rather than inferring admission.
+
+`OrderAck` is a positive admission verdict only — it does not mean fill, final
+resting state, or settlement completion. Admission rejects still produce the
+terminal cancel echo path and must never produce an ack. The gateway keeps a
+submit pending until the first of `OrderAck`, fill, or cancel echo arrives;
+that first verdict wins, later duplicate or racing echoes are read-model
+no-ops, and bounded `ackTimeout` compensation marks the read model rejected
+rather than silently claiming admission. Batch submission applies the same
+per-child wait. Absence of an ack after the bounded wait is therefore
+fail-closed evidence of non-admission/uncertainty for reconciliation, never
+proof of acceptance.
+
+Ownership: Phase-02 Task 2.3.2 owns core journaling/emission ordering;
+Phase-05 Task 5.3.41 owns gateway pending-submit timeout/compensation. This
+ruling implements spec §2.7 Strict Fail-Closed Zero-Loss Pessimism and does
+not change canonical counts (§24 419, tasks 506, checkpoints 569, AC rows
+1,079, migration pairs 216).
+
 ---

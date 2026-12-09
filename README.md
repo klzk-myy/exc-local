@@ -5,8 +5,7 @@ A complete implementation of the exchange system defined in
 spot FX, forwards, swaps, NDFs, and vanilla/barrier options on a **firm-liquidity
 central limit order book** — fiat currencies only, no cryptocurrency.
 
-**Status:** implementation-complete — all 31 phases landed incl. Phase-10.5 console-completion. Hosted CI fully green
-(10 CI + 5 security jobs). Spec corpus **569/569 checkpoints bound, 0 pending
+**Status:** implementation-complete — all 31 phases landed incl. Phase-10.5 console-completion. CI workflow definitions are **9 ci + 5 security jobs**; see GitHub Actions for live status. Spec corpus **569/569 checkpoints bound, 0 pending
 stubs**. Remaining work is environment-gated evidence only (72h soak, staging
 gate, DR drills, live third-party accounts) — see [Current status](#current-status).
 
@@ -47,7 +46,7 @@ balance mutations · fail-closed zero-loss pessimism (spec §2.7) · degradation
 | Layer | Tech |
 |---|---|
 | Matching core | C++17/20, CMake, NUMA-pinned shards, pipette fixed-point (10⁸) |
-| Services | Go 1.23+, 34 `cmd/*` binaries (gateway, fix, risk, oracle, bridge, compliance, …) |
+| Services | Go 1.23+, 37 `cmd/*` binaries (gateway, fix, risk, oracle, bridge, compliance, …) |
 | Frontend | React 18 + TypeScript, Vite, Vitest, Playwright e2e |
 | Data | PostgreSQL 16 + pg_partman · Redis 7 (Sentinel HA + cache instance) · ClickHouse · Trino · S3 archives |
 | Messaging | Aeron / shared memory (hot path) · NATS JetStream (event backbone) |
@@ -57,8 +56,8 @@ balance mutations · fail-closed zero-loss pessimism (spec §2.7) · degradation
 
 ```
 core/            C++ matching engine, WAL, IPC, FlatBuffers proto (CMake: build/, build-debug/, build-prof/)
-services/        Go services — cmd/<binary> entrypoints (34 binaries), internal/ packages,
-                 pkg/, config.example.yaml, internal/db/migrations/ (216 migration pairs, 001–285)
+services/        Go services — cmd/<binary> entrypoints (37 binaries), internal/ packages,
+                 pkg/, config.example.yaml, internal/db/migrations/ (216 migration pairs, 001–286)
 frontend/        React 18 + TS web UI (Vite, Vitest, Playwright e2e)
 tests/           spec/ (569 checkpoint harness) · soak/ (72h loadgen) · load/ (AC matrix) ·
                  chaos/ (6 scenarios) · integration/ (63 tests) · pentest/ (17 tests)
@@ -141,8 +140,8 @@ curl http://127.0.0.1:8091/health/ready  # risk
 
 ```bash
 ctest --test-dir core/build -j$(nproc) --output-on-failure          # C++ (38 tests)
-cd services && go test -count=1 -short ./...                         # Go (~3657 tests)
-cd frontend && npx vitest run                                        # frontend (762 tests)
+cd services && go test -count=1 -short ./...                         # Go (~3,742 test funcs)
+cd frontend && npx vitest run                                        # frontend (819 tests)
 cd tests/spec && go run . run --report /tmp/report.json              # spec (569 checkpoints)
 ```
 
@@ -310,8 +309,8 @@ docker CLI + socket, repo mount); host-mode supervision there is refused.
 
 ```bash
 ctest --test-dir core/build -j$(nproc) --output-on-failure          # C++        38 tests
-cd services && go test -count=1 -short ./...                         # Go      ~3,657 tests (88 packages)
-cd frontend && npx vitest run                                        # frontend   762 tests
+cd services && go test -count=1 -short ./...                         # Go      ~3,742 test funcs (89 packages)
+cd frontend && npx vitest run                                        # frontend   819 tests
 cd tests/spec && go run . run --report /tmp/report.json              # spec       569 checkpoints
 ```
 
@@ -336,8 +335,8 @@ Status semantics: `pending` = implemented but waiting on external evidence
 | Suite | Scope | Count |
 |---|---|---|
 | `core/tests/` | C++ Google Test (matching, WAL, recovery, risk, IPC, implied, L3…) | 38 tests / 38 targets |
-| `services/**/*_test.go` | Go unit + integration (env-gated: `EXC_PG_TEST`, `EXC_REDIS_TEST`) | ~3,657 tests / 88 pkgs |
-| `frontend/src/**/*.test.tsx` | Vitest + Testing Library + axe-core WCAG 2.1 AA | 762 tests / 94 files |
+| `services/**/*_test.go` | Go unit + integration (env-gated: `EXC_PG_TEST`, `EXC_REDIS_TEST`) | ~3,742 test funcs / 89 pkgs |
+| `frontend/src/**/*.test.{ts,tsx}` | Vitest + Testing Library + axe-core WCAG 2.1 AA | 819 tests / 105 files |
 | `tests/spec/` | Phase checkpoint → implementation binding | 569 checkpoints |
 | `tests/integration/` | Full-stack (gateway↔engine↔PG↔Redis) | 63 tests |
 | `tests/pentest/` | Black-box security (IDOR, RBAC, SQLi, lockout, NATS, WS…) | 17 tests |
@@ -346,13 +345,13 @@ Status semantics: `pending` = implemented but waiting on external evidence
 | `tests/load/` | AC matrix: engine/WS/REST 3-leg | staging gate |
 | `frontend/e2e/` | Playwright smoke | browser-level |
 
-CI: `.github/workflows/ci.yml` (10 jobs) + `security.yml` (5 jobs) — currently green.
+CI: `.github/workflows/ci.yml` (9 jobs) + `security.yml` (5 jobs); GitHub Actions is authoritative for live branch status.
 
 ## Current status
 
 - All 31 phases (24 core + 7 buffer) implemented — 506 tasks, 569 checkpoints; Phase-10.5 console-surface completion landed (27 tasks, remediation #46; supersedes "479 tasks / planned").
-- 216 migration pairs · 419 §24 acceptance criteria · 277 registered error codes (207 spec §23 rows + 70 gateway-local).
-- Canonical counts verified by mechanical audit: §24=419, error codes=277, AC rows=1,079, migrations=001–285, spec checkpoints=569.
+- 216 migration pairs · 419 §24 acceptance criteria · 279 registered error codes (207 spec-backed rows + 72 gateway-local).
+- Canonical counts verified by mechanical audit: §24=419, error codes=279 (207 spec-backed + 72 local), AC rows=1,079, migrations=001–286, spec checkpoints=569.
 - Open items are **environment-bound evidence gates**, not code gaps:
   - **72h soak @ 50k ord/s** — needs a dedicated benchmark host for the p99≤50µs criterion; engine ceiling ≥90.7k/s measured (supersedes "~15k/s dev-host ceiling" — that figure was the loadgen's ~20µs/order send loop, not engine capacity); all other Phase-02.5 criteria verified incl. crash-restart 614ms–1359ms ≪10s.
   - **75k/s × 4h staging gate** — needs a provisioned staging cluster; artifact contract `staging-report.json` armed (`ckP085StagingGate`).
