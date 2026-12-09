@@ -8,7 +8,7 @@
 // for exchange/internal/... imports.
 module exchange/tests/integration/error_scenarios
 
-go 1.26.9
+go 1.26.10
 
 require (
 	exchange v0.0.0

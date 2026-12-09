@@ -5,7 +5,7 @@
 // `exchange/` prefix makes `exchange/internal/...` importable).
 module exchange/tests/load
 
-go 1.26.9
+go 1.26.10
 
 require (
 	exchange v0.0.0
