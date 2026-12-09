@@ -248,7 +248,9 @@ services:
       - trino-metastore:/var/trino
     depends_on: [postgres]
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/v1/info | grep -q '\"starting\":false' || exit 1"]
+      # trino:484 is a minimal image without grep/coreutils; keep the probe
+      # shell-native so the compose health gate exercises the server itself.
+      test: ["CMD-SHELL", "case $$(curl -sf http://127.0.0.1:8080/v1/info) in *starting*:false*) exit 0 ;; *) exit 1 ;; esac"]
       interval: 10s
       timeout: 5s
       retries: 30
