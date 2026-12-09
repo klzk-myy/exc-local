@@ -104,9 +104,7 @@ function DeliveriesPanel({ endpointId }: { endpointId: string }) {
             <td className="px-3 py-1.5 font-mono text-neutral-400">{d.lastStatusCode ?? '—'}</td>
             <td className="max-w-48 truncate px-3 py-1.5 text-neutral-500">{d.lastError ?? '—'}</td>
             <td className="px-3 py-1.5 font-mono text-neutral-500">
-              {d.deliveredAt
-                ? formatTs(d.deliveredAt)
-                : '—'}
+              {d.deliveredAt ? formatTs(d.deliveredAt) : '—'}
             </td>
           </tr>
         ))}

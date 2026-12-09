@@ -254,7 +254,9 @@ export function SystemInfoPanel() {
                     {c.name}
                     {c.critical ? ' (critical)' : ''}
                   </td>
-                  <td className={`${tdCls} ${STATE_STYLE[c.state] ?? ''}`}>{humanToken(c.state)}</td>
+                  <td className={`${tdCls} ${STATE_STYLE[c.state] ?? ''}`}>
+                    {humanToken(c.state)}
+                  </td>
                   <td className={tdCls + ' font-mono'}>
                     {c.latencyMs !== null ? `${c.latencyMs.toFixed(1)}ms` : '—'}
                   </td>

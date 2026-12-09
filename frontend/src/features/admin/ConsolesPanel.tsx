@@ -162,11 +162,7 @@ function KycQueue({ adminApi }: { adminApi: BoundAdminApi }) {
                   <StatusBadge value={s.status} />
                 </td>
                 <td className={tdCls}>{s.riskScore ?? '—'}</td>
-                <td className={tdCls}>
-                  {s.slaDueAt
-                    ? formatTs(s.slaDueAt)
-                    : '—'}
-                </td>
+                <td className={tdCls}>{s.slaDueAt ? formatTs(s.slaDueAt) : '—'}</td>
                 <td className={tdCls}>
                   {eligible && (
                     <div className="flex gap-1">
@@ -664,11 +660,7 @@ function Bindings({ adminApi }: { adminApi: BoundAdminApi }) {
                 <td className={tdCls}>
                   <StatusBadge value={b.status} />
                 </td>
-                <td className={tdCls}>
-                  {b.expiresAt
-                    ? formatTs(b.expiresAt)
-                    : '—'}
-                </td>
+                <td className={tdCls}>{b.expiresAt ? formatTs(b.expiresAt) : '—'}</td>
                 <td className={tdCls}>
                   {isSuper && b.status === 'ACTIVE' && (
                     <button

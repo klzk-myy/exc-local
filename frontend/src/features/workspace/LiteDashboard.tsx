@@ -10,7 +10,8 @@ import { useState, type FormEvent } from 'react';
 
 import { apiClient, wsClient } from '@/app/runtime';
 import { useWsStatus, type WsClient } from '@/lib/ws';
-import { humanToken,
+import {
+  humanToken,
   ErrorBox,
   btnPrimary,
   cardCls,

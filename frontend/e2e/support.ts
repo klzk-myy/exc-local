@@ -94,20 +94,23 @@ export async function seedSession(page: Page, email: string, password: string): 
     typeof body.expires_in === 'number' && body.expires_in > 0
       ? Date.now() + body.expires_in * 1000
       : null;
-  await page.addInitScript((sess) => {
-    window.localStorage.setItem('exc.session.v1', JSON.stringify(sess));
-  }, {
-    accessToken: body.access_token,
-    refreshToken: body.refresh_token ?? null,
-    accessTokenExpiresAt: expiresAt,
-    user: {
-      userId: body.user_id !== undefined ? String(body.user_id) : null,
-      email: body.email ?? null,
-      accountId: body.account_id ?? null,
-      roles: body.roles,
-      kycTier: body.kyc_tier ?? null,
+  await page.addInitScript(
+    (sess) => {
+      window.localStorage.setItem('exc.session.v1', JSON.stringify(sess));
     },
-  });
+    {
+      accessToken: body.access_token,
+      refreshToken: body.refresh_token ?? null,
+      accessTokenExpiresAt: expiresAt,
+      user: {
+        userId: body.user_id !== undefined ? String(body.user_id) : null,
+        email: body.email ?? null,
+        accountId: body.account_id ?? null,
+        roles: body.roles,
+        kycTier: body.kyc_tier ?? null,
+      },
+    },
+  );
 }
 
 /** Real UI login — exercises the form the same way a user would and
@@ -225,10 +228,7 @@ export function balancesCtx(token: string) {
 /** Wallet row via the same REST surface the SPA reads — used for settle
  * polling so waiting on the async fill→journal leg doesn't burn page
  * mounts against the browser's edge bucket. */
-export async function apiBalance(
-  api: APIRequestContext,
-  currency: string,
-): Promise<Wallet> {
+export async function apiBalance(api: APIRequestContext, currency: string): Promise<Wallet> {
   let res = await api.get('/api/v1/account/balances');
   // Account-keyed rate bucket — bounded backoff on 429 so baseline reads
   // survive parallel-suite pressure the same way poll callers do.

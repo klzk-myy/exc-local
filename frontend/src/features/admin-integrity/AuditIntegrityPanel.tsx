@@ -144,9 +144,7 @@ function ChainVerify({ adminApi }: { adminApi: BoundAdminApi }) {
   };
   return (
     <div>
-      <h3 className="mb-1 text-xs font-semibold text-neutral-500">
-        Chain verification
-      </h3>
+      <h3 className="mb-1 text-xs font-semibold text-neutral-500">Chain verification</h3>
       <p className={hintTextCls}>
         Replays the hash chain genesis→end-of-day plus the stored daily Merkle root. A clean report
         is evidence; a violation is a finding, not an error.

@@ -4822,7 +4822,7 @@
         {
           "kind": "gotest",
           "pkg": "./internal/archiver",
-          "run": "TestIntegration|TestPg",
+          "run": "TestArchiveAndRestorePartition|TestArchiveReattachesOnUploadFailure|TestDroppedPartitionQueryFails",
           "needs": "pg"
         }
       ]
@@ -7149,7 +7149,7 @@
         {
           "kind": "gotest",
           "pkg": "./internal/demo",
-          "run": "TestPg",
+          "run": "Test.*Integration",
           "needs": "pg"
         }
       ]

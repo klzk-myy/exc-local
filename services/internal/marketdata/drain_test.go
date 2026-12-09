@@ -15,6 +15,7 @@ import (
 // closes 1001; new upgrades refuse during the drain.
 func TestDrainAdvisoryAndClose(t *testing.T) {
 	srv, c := dial(t, Config{})
+	waitRegistered(t, srv)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -44,6 +45,28 @@ func TestDrainAdvisoryAndClose(t *testing.T) {
 	}
 	if !sawReconnect {
 		t.Fatal("no system.reconnect advisory received")
+	}
+}
+
+// waitRegistered synchronizes the test with the server-side post-upgrade
+// registration. The client handshake can complete before the HTTP handler
+// goroutine inserts the Conn into srv.conns; draining in that gap would
+// legitimately enumerate zero live connections and make the advisory
+// assertion flaky on loaded CI runners.
+func waitRegistered(t *testing.T, srv *Server) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		srv.mu.Lock()
+		n := len(srv.conns)
+		srv.mu.Unlock()
+		if n > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("websocket connection not registered server-side")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

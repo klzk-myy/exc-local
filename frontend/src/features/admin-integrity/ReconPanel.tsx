@@ -137,9 +137,7 @@ export function ReconPanel({ adminApi }: { adminApi: BoundAdminApi }) {
 
       <div className="mt-3 grid gap-3 lg:grid-cols-3">
         <div>
-          <h3 className="mb-1 text-xs font-semibold text-neutral-500">
-            Recent runs
-          </h3>
+          <h3 className="mb-1 text-xs font-semibold text-neutral-500">Recent runs</h3>
           {runs.isError && <ErrorBox error={runs.error} />}
           {runs.isSuccess &&
             (runs.data.length === 0 ? (

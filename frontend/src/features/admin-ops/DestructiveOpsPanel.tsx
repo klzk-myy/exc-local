@@ -288,9 +288,7 @@ export function DestructiveOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
 
         {/* Cache warm */}
         <div>
-          <h3 className="mb-2 text-xs font-semibold text-neutral-500">
-            Cache warm
-          </h3>
+          <h3 className="mb-2 text-xs font-semibold text-neutral-500">Cache warm</h3>
           <p className={hintTextCls}>
             Synchronous warm of the price/session caches (P0+P1 budgets).
           </p>
@@ -306,9 +304,7 @@ export function DestructiveOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
 
         {/* FIX session entitlement */}
         <div>
-          <h3 className="mb-2 text-xs font-semibold text-neutral-500">
-            FIX session entitlement
-          </h3>
+          <h3 className="mb-2 text-xs font-semibold text-neutral-500">FIX session entitlement</h3>
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className={labelCls} htmlFor="fix-id">

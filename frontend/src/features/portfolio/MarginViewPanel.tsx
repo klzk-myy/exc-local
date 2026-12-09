@@ -16,8 +16,7 @@ const fmtNum = (v: unknown) => {
   const n = typeof v === 'string' ? Number(v) : typeof v === 'number' ? v : NaN;
   return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 8 }) : '—';
 };
-const fmtTs = (v: unknown) =>
-  typeof v === 'string' && v !== '' ? formatTs(v) : '—';
+const fmtTs = (v: unknown) => (typeof v === 'string' && v !== '' ? formatTs(v) : '—');
 const fmtText = (v: unknown) => {
   if (typeof v === 'string') return v === '' ? '—' : v;
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
@@ -36,8 +35,7 @@ export function MarginViewPanel() {
   });
   const rows: Record<string, unknown>[] = (() => {
     const d: unknown = q.data;
-    const p =
-      typeof d === 'object' && d !== null ? (d as Record<string, unknown>)['positions'] : d;
+    const p = typeof d === 'object' && d !== null ? (d as Record<string, unknown>)['positions'] : d;
     return Array.isArray(p) ? (p as Record<string, unknown>[]) : [];
   })();
 
@@ -66,13 +64,22 @@ export function MarginViewPanel() {
           <table className={tableCls}>
             <thead>
               <tr>
-                {['Symbol', 'Side', 'Qty', 'Entry', 'Mark', 'uPNL', 'ADL', 'Leverage', 'Updated', ''].map(
-                  (h) => (
-                    <th key={h} className={thCls}>
-                      {h}
-                    </th>
-                  ),
-                )}
+                {[
+                  'Symbol',
+                  'Side',
+                  'Qty',
+                  'Entry',
+                  'Mark',
+                  'uPNL',
+                  'ADL',
+                  'Leverage',
+                  'Updated',
+                  '',
+                ].map((h) => (
+                  <th key={h} className={thCls}>
+                    {h}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>

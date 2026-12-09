@@ -245,7 +245,11 @@ export function buildOrderPayload(
   // Derivative symbols are compact (EURUSDFWD — CanonicalSymbol strips
   // separators server-side), so a resolved instrumentType is proof of a
   // valid selection; only unresolved non-pair strings are rejected.
-  if (splitPair(form.symbol) === null && !form.symbol.includes('/') && instrumentType === undefined) {
+  if (
+    splitPair(form.symbol) === null &&
+    !form.symbol.includes('/') &&
+    instrumentType === undefined
+  ) {
     errors['symbol'] = 'Select an instrument';
   }
   const qty = positive('quantity', form.quantity, 'Quantity', errors);

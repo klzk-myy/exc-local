@@ -12,7 +12,16 @@ import { ApiError } from '@/lib/api';
 import { RequireAuth } from '@/features/auth/guards';
 import { useAuthed } from '@/lib/trading/queries';
 import { UnavailablePanel } from '@/lib/input-helpers';
-import { btnGhost, btnPrimary, formatTs, inputCls, labelCls, tableCls, tdCls, thCls } from '@/lib/ui';
+import {
+  btnGhost,
+  btnPrimary,
+  formatTs,
+  inputCls,
+  labelCls,
+  tableCls,
+  tdCls,
+  thCls,
+} from '@/lib/ui';
 import { ErrorBox } from '@/lib/ui';
 
 import {
@@ -216,11 +225,7 @@ function Detail({ poolId }: { poolId: number }) {
                     {e.amount} {e.currency}
                   </td>
                   <td className={`${tdCls} max-w-40 truncate`}>{e.narrative || '—'}</td>
-                  <td className={tdCls}>
-                    {e.postedAt
-                      ? formatTs(e.postedAt)
-                      : '—'}
-                  </td>
+                  <td className={tdCls}>{e.postedAt ? formatTs(e.postedAt) : '—'}</td>
                 </tr>
               ))}
             </tbody>

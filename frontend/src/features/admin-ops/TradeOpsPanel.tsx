@@ -86,9 +86,7 @@ export function TradeOpsPanel({ adminApi }: { adminApi: BoundAdminApi }) {
 
       <div className="grid gap-4 md:grid-cols-2">
         <div>
-          <h3 className="mb-2 text-xs font-semibold text-neutral-500">
-            Order audit trail
-          </h3>
+          <h3 className="mb-2 text-xs font-semibold text-neutral-500">Order audit trail</h3>
           <form
             className="mb-2 flex items-end gap-2"
             onSubmit={(e) => {

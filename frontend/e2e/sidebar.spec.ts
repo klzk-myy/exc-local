@@ -108,7 +108,7 @@ async function expandAllNavSections(page: import('@playwright/test').Page) {
   // Re-query each pass — every toggle click re-renders the nav, so a
   // snapshotted `.all()` list detaches on the first expansion.
   const collapsed = nav.locator('button[aria-expanded="false"]').first();
-  while (await collapsed.count() > 0) {
+  while ((await collapsed.count()) > 0) {
     await collapsed.click();
   }
 }

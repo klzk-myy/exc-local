@@ -23,12 +23,7 @@ import {
   fleetHostAction,
   type FleetHost,
 } from '@/lib/admin/api';
-import {
-  EnvSwitcher,
-  EnvWatermark,
-  useBoundAdminApi,
-  type BoundAdminApi,
-} from '@/lib/env';
+import { EnvSwitcher, EnvWatermark, useBoundAdminApi, type BoundAdminApi } from '@/lib/env';
 import {
   btnDanger,
   btnGhost,

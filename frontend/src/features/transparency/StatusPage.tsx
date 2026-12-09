@@ -10,7 +10,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { apiClient } from '@/app/runtime';
 import { ApiError } from '@/lib/api';
-import {formatTs, ErrorBox, cardCls, tableCls, tdCls, thCls} from '@/lib/ui';
+import { formatTs, ErrorBox, cardCls, tableCls, tdCls, thCls } from '@/lib/ui';
 
 import { fetchIncidents, fetchMaintenance, fetchSessionStatus } from './api';
 
@@ -18,12 +18,17 @@ const retryPublic = (n: number, e: unknown) => !(e instanceof ApiError && e.stat
 
 /** `PRE_CLOSE` → `Pre-close` — enum tokens humanized at display only. */
 const humanState = (s?: string) =>
-  s === undefined || s === '' ? undefined
-    : s.replaceAll('_', '-').toLowerCase().replace(/^./, (c) => c.toUpperCase());
+  s === undefined || s === ''
+    ? undefined
+    : s
+        .replaceAll('_', '-')
+        .toLowerCase()
+        .replace(/^./, (c) => c.toUpperCase());
 
 /** `8/8 shards OPEN` → `8/8 shards open`. */
 const humanCoverage = (s?: string) =>
-  s === undefined || s === '' ? undefined
+  s === undefined || s === ''
+    ? undefined
     : s.replace(/\bOPEN\b/, 'open').replace(/\bCLOSED\b/, 'closed');
 
 const SEV_STYLE: Record<string, string> = {

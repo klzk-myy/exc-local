@@ -29,7 +29,8 @@ import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'rea
 
 import { apiClient, wsClient } from '@/app/runtime';
 import { useWsStatus, type WsClient } from '@/lib/ws';
-import { humanToken,
+import {
+  humanToken,
   ErrorBox,
   Field,
   Modal,
@@ -112,12 +113,7 @@ interface SideSlice {
 
 /** Non-SPOT instrument classes — the Contract fieldset renders only for
  * these (spec §5.4 per-class param matrix). */
-const DERIVATIVE_CLASSES: ReadonlySet<string> = new Set([
-  'FORWARD',
-  'SWAP',
-  'NDF',
-  'OPTION',
-]);
+const DERIVATIVE_CLASSES: ReadonlySet<string> = new Set(['FORWARD', 'SWAP', 'NDF', 'OPTION']);
 
 /** §15.7 NDF fixing-source tokens — central-bank rates first, then the
  * vendor/EMTA fallbacks. */
@@ -209,7 +205,9 @@ function DerivativeFields({
               <select
                 id={id}
                 value={d.optionType}
-                onChange={(e) => setD({ optionType: e.target.value as DerivativeForm['optionType'] })}
+                onChange={(e) =>
+                  setD({ optionType: e.target.value as DerivativeForm['optionType'] })
+                }
                 className={selectCls}
               >
                 {(['CALL', 'PUT', 'BINARY'] as const).map((t) => (
@@ -636,7 +634,9 @@ export function AdvancedOrderPanel({
             className={`rounded px-2 py-0.5 text-xs ${ws.orderEntryEnabled ? 'bg-emerald-500/15 text-emerald-400' : 'bg-red-500/15 text-red-400'}`}
             role="status"
           >
-            {ws.orderEntryEnabled ? 'order entry live' : `order entry locked (${humanToken(ws.state)})`}
+            {ws.orderEntryEnabled
+              ? 'order entry live'
+              : `order entry locked (${humanToken(ws.state)})`}
           </span>
         </div>
       </div>

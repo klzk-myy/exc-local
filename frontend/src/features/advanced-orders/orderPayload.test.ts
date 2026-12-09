@@ -4,7 +4,13 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { buildOrderPayload, gtdToRfc3339, EMPTY_FORM, EMPTY_DERIVATIVE, type OrderFormState } from './orderPayload';
+import {
+  buildOrderPayload,
+  gtdToRfc3339,
+  EMPTY_FORM,
+  EMPTY_DERIVATIVE,
+  type OrderFormState,
+} from './orderPayload';
 import type {
   AlgoOrderBody,
   BracketOrderBody,
@@ -160,7 +166,12 @@ describe('buildOrderPayload — composite/algo kinds', () => {
 
 describe('buildOrderPayload — derivative contract params', () => {
   const derivForm = (d: Partial<OrderFormState['derivative']>) =>
-    form({ symbol: 'EURUSDFWD', kind: 'LIMIT', price: '1.1', derivative: { ...EMPTY_DERIVATIVE, ...d } });
+    form({
+      symbol: 'EURUSDFWD',
+      kind: 'LIMIT',
+      price: '1.1',
+      derivative: { ...EMPTY_DERIVATIVE, ...d },
+    });
 
   it('FORWARD emits value_date and rejects compact symbols without a date', () => {
     const b = buildOrderPayload(derivForm({ valueDate: '2026-12-15' }), 'FORWARD');
@@ -190,10 +201,7 @@ describe('buildOrderPayload — derivative contract params', () => {
   });
 
   it('NDF emits value_date + fixing source', () => {
-    const b = buildOrderPayload(
-      derivForm({ valueDate: '2026-12-15', fixingSource: 'BCB' }),
-      'NDF',
-    );
+    const b = buildOrderPayload(derivForm({ valueDate: '2026-12-15', fixingSource: 'BCB' }), 'NDF');
     expect(b.errors).toEqual({});
     const body = b.body as SubmitOrderBody;
     expect(body.value_date).toBe('2026-12-15');
@@ -247,10 +255,7 @@ describe('buildOrderPayload — derivative contract params', () => {
 
   it('SPOT and undefined instrumentType add no derivative fields', () => {
     for (const it of ['SPOT', undefined]) {
-      const b = buildOrderPayload(
-        form({ symbol: 'EUR/USD', kind: 'LIMIT', price: '1.1' }),
-        it,
-      );
+      const b = buildOrderPayload(form({ symbol: 'EUR/USD', kind: 'LIMIT', price: '1.1' }), it);
       const body = b.body as SubmitOrderBody;
       expect(body.value_date).toBeUndefined();
       expect(body.strike).toBeUndefined();

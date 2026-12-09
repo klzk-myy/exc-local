@@ -84,11 +84,7 @@ function MetaBadges({ meta }: { meta: AccessMeta | undefined }) {
 }
 
 const fmtTs = (iso?: string, ms?: number) =>
-  iso !== undefined && iso !== ''
-    ? formatTs(iso)
-    : ms !== undefined
-      ? formatTs(ms)
-      : '—';
+  iso !== undefined && iso !== '' ? formatTs(iso) : ms !== undefined ? formatTs(ms) : '—';
 
 function TapeTable({ rows }: { rows: TapeRow[] }) {
   return (

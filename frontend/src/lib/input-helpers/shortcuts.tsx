@@ -253,9 +253,7 @@ export function ShortcutHelpOverlay(): ReactNode {
         )}
         {[...grouped.entries()].map(([scope, list]) => (
           <section key={scope} className="mb-3">
-            <h3 className="mb-1 text-xs font-semibold text-neutral-500">
-              {scope}
-            </h3>
+            <h3 className="mb-1 text-xs font-semibold text-neutral-500">{scope}</h3>
             <ul className="space-y-0.5">
               {list.map((b) => (
                 <li key={b.id} className="flex items-center justify-between text-sm">

@@ -9,7 +9,15 @@ import { Link, useParams } from 'react-router';
 
 import { apiClient } from '@/app/runtime';
 import { RequireAuth } from '@/features/auth/guards';
-import { formatTs,  ErrorBox, StatusBadge, btnGhost, cardCls, formatCountdown, useNow  } from '@/lib/ui';
+import {
+  formatTs,
+  ErrorBox,
+  StatusBadge,
+  btnGhost,
+  cardCls,
+  formatCountdown,
+  useNow,
+} from '@/lib/ui';
 
 import * as api from './api';
 
@@ -138,8 +146,7 @@ export default function TicketDetailPage() {
                   }`}
                 >
                   <p className="mb-1 text-xs text-neutral-500">
-                    {n.author_kind === 'ADMIN' ? 'Support' : 'You'} ·{' '}
-                    {formatTs(n.created_at)}
+                    {n.author_kind === 'ADMIN' ? 'Support' : 'You'} · {formatTs(n.created_at)}
                   </p>
                   <p className="whitespace-pre-wrap text-neutral-200">{n.body}</p>
                 </li>

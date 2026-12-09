@@ -271,8 +271,8 @@ export default function DiscoveryPage({
         </div>
       </div>
       <p className="mt-4 text-xs text-neutral-600">
-        Live ticks update while the market-data socket is connected ({humanToken(wsStatus.state)}); alerts
-        evaluate locally — there is no server-side alerting service (see panel note).
+        Live ticks update while the market-data socket is connected ({humanToken(wsStatus.state)});
+        alerts evaluate locally — there is no server-side alerting service (see panel note).
       </p>
     </div>
   );

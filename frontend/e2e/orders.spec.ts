@@ -35,10 +35,7 @@ test.describe('order lifecycle', () => {
   /** Status of the order at `price` on SYMBOL via the same REST list the
    * Blotter reads — undefined while the row isn't visible yet OR the
    * shared edge rate bucket 429s (poll retries through the window). */
-  async function orderStatus(
-    api: APIRequestContext,
-    price: string,
-  ): Promise<string | undefined> {
+  async function orderStatus(api: APIRequestContext, price: string): Promise<string | undefined> {
     const res = await api.get(`/api/v1/orders?symbol=${encodeURIComponent(SYMBOL)}&limit=50`);
     if (!res.ok()) return undefined;
     const body = (await res.json()) as {

@@ -70,7 +70,7 @@ export function SupportQueuePanel({ adminApi }: { adminApi: BoundAdminApi }) {
                     {t.slaBreached ? (
                       <span className="text-red-400">breached</span>
                     ) : (
-                      (formatTs(t.slaDueAt))
+                      formatTs(t.slaDueAt)
                     )}
                   </td>
                 </tr>

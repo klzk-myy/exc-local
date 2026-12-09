@@ -214,9 +214,7 @@ export function LiveTape() {
         </div>
       </dl>
 
-      <h3 className="mt-4 text-xs font-semibold text-neutral-500">
-        Trade &amp; liquidation tape
-      </h3>
+      <h3 className="mt-4 text-xs font-semibold text-neutral-500">Trade &amp; liquidation tape</h3>
       {rows.length === 0 ? (
         <p className="mt-1 text-sm text-neutral-500">
           Waiting for aggTrades@{sym ?? '…'} / liquidations@all events…

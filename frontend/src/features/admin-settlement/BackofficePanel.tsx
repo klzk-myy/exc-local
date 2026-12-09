@@ -137,9 +137,7 @@ export function BackofficePanel({ adminApi }: { adminApi: BoundAdminApi }) {
 
       <div className="grid gap-4 md:grid-cols-2">
         <div>
-          <h3 className="mb-2 text-xs font-semibold text-neutral-500">
-            Nostro statements
-          </h3>
+          <h3 className="mb-2 text-xs font-semibold text-neutral-500">Nostro statements</h3>
           <form
             className="mb-3 grid gap-2"
             onSubmit={(e) => {
@@ -234,9 +232,7 @@ export function BackofficePanel({ adminApi }: { adminApi: BoundAdminApi }) {
         </div>
 
         <div>
-          <h3 className="mb-2 text-xs font-semibold text-neutral-500">
-            SSI register
-          </h3>
+          <h3 className="mb-2 text-xs font-semibold text-neutral-500">SSI register</h3>
           <form
             className="mb-2 flex flex-wrap items-end gap-2"
             onSubmit={(e) => {
@@ -348,9 +344,7 @@ export function BackofficePanel({ adminApi }: { adminApi: BoundAdminApi }) {
             doRoute.mutate();
           }}
         >
-          <h3 className="text-xs font-semibold text-neutral-500">
-            Route inbound suspense
-          </h3>
+          <h3 className="text-xs font-semibold text-neutral-500">Route inbound suspense</h3>
           {(
             [
               ['bankTxId', 'Bank tx id'],
@@ -384,9 +378,7 @@ export function BackofficePanel({ adminApi }: { adminApi: BoundAdminApi }) {
             doResolve.mutate();
           }}
         >
-          <h3 className="text-xs font-semibold text-neutral-500">
-            Resolve suspense (four-eyes)
-          </h3>
+          <h3 className="text-xs font-semibold text-neutral-500">Resolve suspense (four-eyes)</h3>
           <label className={labelCls}>
             Suspense id
             <input

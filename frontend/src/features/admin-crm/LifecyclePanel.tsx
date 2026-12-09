@@ -174,9 +174,7 @@ export function LifecyclePanel({
       </div>
 
       <div className="mb-4 border-t border-neutral-800 pt-3">
-        <h3 className="mb-2 text-xs font-semibold text-neutral-500">
-          Jurisdiction pin
-        </h3>
+        <h3 className="mb-2 text-xs font-semibold text-neutral-500">Jurisdiction pin</h3>
         <div className="grid gap-2 sm:grid-cols-2">
           <div>
             <label className={labelCls} htmlFor="lc-jur">
@@ -218,9 +216,7 @@ export function LifecyclePanel({
       </div>
 
       <div className="mb-4 border-t border-neutral-800 pt-3">
-        <h3 className="mb-2 text-xs font-semibold text-neutral-500">
-          Sub-account limit
-        </h3>
+        <h3 className="mb-2 text-xs font-semibold text-neutral-500">Sub-account limit</h3>
         <div className="flex items-end gap-2">
           <div>
             <label className={labelCls} htmlFor="lc-subs">
@@ -251,9 +247,7 @@ export function LifecyclePanel({
       </div>
 
       <div className="border-t border-neutral-800 pt-3">
-        <h3 className="mb-2 text-xs font-semibold text-neutral-500">
-          Client category (MiFID II)
-        </h3>
+        <h3 className="mb-2 text-xs font-semibold text-neutral-500">Client category (MiFID II)</h3>
         <div className="grid gap-2 sm:grid-cols-2">
           <div>
             <label className={labelCls} htmlFor="lc-cat">
@@ -300,9 +294,7 @@ export function LifecyclePanel({
       </div>
 
       <div className="mt-3 border-t border-neutral-800 pt-3">
-        <h3 className="mb-2 text-xs font-semibold text-neutral-500">
-          Pricing profile
-        </h3>
+        <h3 className="mb-2 text-xs font-semibold text-neutral-500">Pricing profile</h3>
         <p className={hintTextCls}>
           Task 14.3.13 — assigns the account's product-profile (spread/commission plan). Server
           refuses retired profiles, open exposure, and non-zero balances on divisor-changing

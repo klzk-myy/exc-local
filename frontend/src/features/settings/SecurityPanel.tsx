@@ -9,7 +9,17 @@ import { Link } from 'react-router';
 
 import { apiClient } from '@/app/runtime';
 import { useValidatedField, validateField, type FieldRule } from '@/lib/input-helpers';
-import { formatTs,  ErrorBox, Field, btnPrimary, cardCls, inputCls, tableCls, tdCls, thCls  } from '@/lib/ui';
+import {
+  formatTs,
+  ErrorBox,
+  Field,
+  btnPrimary,
+  cardCls,
+  inputCls,
+  tableCls,
+  tdCls,
+  thCls,
+} from '@/lib/ui';
 
 import * as api from './api';
 import TotpEnrollment from './TotpEnrollment';

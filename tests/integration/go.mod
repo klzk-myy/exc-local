@@ -12,7 +12,7 @@
 // `exchange/pkg/...` packages are importable directly.
 module exchange-integration
 
-go 1.26.8
+go 1.26.9
 
 require (
 	github.com/jackc/pgx/v5 v5.9.2

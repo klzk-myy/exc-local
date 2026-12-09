@@ -60,16 +60,14 @@ const NAV_LINK_CLS = ({ isActive }: { isActive: boolean }): string =>
       : 'text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200'
   }`;
 
-interface NavEntry { feature: string; item: FeatureNavItem }
+interface NavEntry {
+  feature: string;
+  item: FeatureNavItem;
+}
 
 function NavItemLink({ item, onNavigate }: { item: FeatureNavItem; onNavigate?: () => void }) {
   return (
-    <NavLink
-      to={item.to}
-      end={item.to === '/'}
-      onClick={onNavigate}
-      className={NAV_LINK_CLS}
-    >
+    <NavLink to={item.to} end={item.to === '/'} onClick={onNavigate} className={NAV_LINK_CLS}>
       {item.label}
     </NavLink>
   );
@@ -88,9 +86,7 @@ function NavSection({
   onNavigate?: () => void;
 }) {
   const containsActive = items.some(({ item }) =>
-    item.to === '/'
-      ? pathname === '/'
-      : pathname === item.to || pathname.startsWith(item.to + '/'),
+    item.to === '/' ? pathname === '/' : pathname === item.to || pathname.startsWith(item.to + '/'),
   );
   const storageKey = `nav:open:${section}`;
   const [open, setOpen] = useState<boolean>(() => {

@@ -1,6 +1,15 @@
 import { expect, request, test } from '@playwright/test';
 
-import { ADMIN, API, HARNESS_XFF, RESIL, apiLoginCached, pageToken, seedSession, watchErrors } from './support';
+import {
+  ADMIN,
+  API,
+  HARNESS_XFF,
+  RESIL,
+  apiLoginCached,
+  pageToken,
+  seedSession,
+  watchErrors,
+} from './support';
 
 /**
  * Admin-console smoke — the Super Admin session renders the role-gated
@@ -104,7 +113,7 @@ test.describe('admin console', () => {
     // snapshotted `.all()` list.
     const nav = page.getByRole('navigation', { name: 'Primary' });
     const collapsed = nav.locator('button[aria-expanded="false"]').first();
-    while (await collapsed.count() > 0) {
+    while ((await collapsed.count()) > 0) {
       await collapsed.click();
     }
     await expect(nav).toBeVisible();

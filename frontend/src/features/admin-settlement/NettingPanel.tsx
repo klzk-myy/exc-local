@@ -274,9 +274,7 @@ export function NettingPanel({ adminApi }: { adminApi: BoundAdminApi }) {
 
       <div className="grid gap-4 md:grid-cols-2">
         <div>
-          <h3 className="mb-2 text-xs font-semibold text-neutral-500">
-            Rail cut-off schedules
-          </h3>
+          <h3 className="mb-2 text-xs font-semibold text-neutral-500">Rail cut-off schedules</h3>
           <ul className="text-xs">
             {(schedules.data ?? []).map((s, i) => (
               <li key={i} className="py-0.5 font-mono text-neutral-300">
@@ -293,9 +291,7 @@ export function NettingPanel({ adminApi }: { adminApi: BoundAdminApi }) {
             doEval.mutate();
           }}
         >
-          <h3 className="text-xs font-semibold text-neutral-500">
-            Evaluate cut-off
-          </h3>
+          <h3 className="text-xs font-semibold text-neutral-500">Evaluate cut-off</h3>
           <label className={labelCls}>
             Rail
             <input

@@ -118,9 +118,7 @@ function ArchiveStatusView({ adminApi }: { adminApi: BoundAdminApi }) {
 
   return (
     <div>
-      <h3 className="mb-1 text-xs font-semibold text-neutral-500">
-        WAL archive status
-      </h3>
+      <h3 className="mb-1 text-xs font-semibold text-neutral-500">WAL archive status</h3>
       <div className="flex items-end gap-2">
         <div>
           <label className={labelCls} htmlFor="arc-shard">

@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiClient } from '@/app/runtime';
 import { ConfirmModal } from '@/lib/input-helpers';
-import { formatTs,  ErrorBox, btnGhost, cardCls, tableCls, tdCls, thCls  } from '@/lib/ui';
+import { formatTs, ErrorBox, btnGhost, cardCls, tableCls, tdCls, thCls } from '@/lib/ui';
 
 import * as api from './api';
 import { RequireAuth } from './guards';

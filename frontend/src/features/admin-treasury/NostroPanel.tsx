@@ -162,9 +162,7 @@ export function NostroPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         </table>
       ) : null}
 
-      <h3 className="mb-1 mt-4 text-xs font-semibold text-neutral-400">
-        Account registry
-      </h3>
+      <h3 className="mb-1 mt-4 text-xs font-semibold text-neutral-400">Account registry</h3>
       {accounts.data?.length === 0 ? (
         <p className="text-sm text-neutral-500">No nostro accounts registered.</p>
       ) : null}

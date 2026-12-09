@@ -1,6 +1,13 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { uiLogin, balancesCtx, pageToken, consentExecPolicy, apiLoginCached, MAKER } from './support';
+import {
+  uiLogin,
+  balancesCtx,
+  pageToken,
+  consentExecPolicy,
+  apiLoginCached,
+  MAKER,
+} from './support';
 
 const ACCT = MAKER.email;
 const PASS = MAKER.password;

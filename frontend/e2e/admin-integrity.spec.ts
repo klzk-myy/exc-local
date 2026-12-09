@@ -37,7 +37,10 @@ test.describe('admin integrity', () => {
     const clean = panel.getByText('No findings — the run verified clean.');
     const table = panel.locator('table');
     const cleanVisible = await clean.isVisible().catch(() => false);
-    const tableVisible = await table.first().isVisible().catch(() => false);
+    const tableVisible = await table
+      .first()
+      .isVisible()
+      .catch(() => false);
     expect(
       cleanVisible || tableVisible,
       `run #${runId} rendered neither findings nor the clean message`,

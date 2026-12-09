@@ -38,7 +38,9 @@ export function StatusBadge({ value }: { value: string }) {
   const tone = TONE[value] ?? 'bg-neutral-700/40 text-neutral-300';
   const label = humanToken(value);
   return (
-    <span className={`inline-block whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium ${tone}`}>
+    <span
+      className={`inline-block whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium ${tone}`}
+    >
       {label}
     </span>
   );

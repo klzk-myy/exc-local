@@ -279,9 +279,7 @@ export function TreasuryPanel({ adminApi }: { adminApi: BoundAdminApi }) {
         </button>
       </form>
 
-      <h3 className="mb-1 mt-4 text-xs font-semibold text-neutral-400">
-        Insurance fund
-      </h3>
+      <h3 className="mb-1 mt-4 text-xs font-semibold text-neutral-400">Insurance fund</h3>
       {insurance.error !== null ? <ErrorBox error={insurance.error} /> : null}
       {insurance.data !== undefined ? (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

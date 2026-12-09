@@ -35,8 +35,7 @@ import { useWsStatus } from '@/lib/ws';
 
 import { usePortfolio } from './usePortfolio';
 
-const thCls =
-  'px-2 py-1.5 text-left text-xs font-medium text-neutral-500';
+const thCls = 'px-2 py-1.5 text-left text-xs font-medium text-neutral-500';
 const tdCls = 'px-2 py-1.5 font-mono text-xs text-neutral-200';
 
 function CloseButton(props: { position: PositionRow; api: ApiClient; disabled: boolean }) {

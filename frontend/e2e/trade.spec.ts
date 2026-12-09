@@ -90,7 +90,9 @@ async function seedBook(): Promise<void> {
         if (!res.ok()) return false;
         const { data } = (await res.json()) as { data: { price?: string; status: string }[] };
         const live = new Set(
-          data.filter((o) => o.status === 'ACTIVE' && o.price !== undefined).map((o) => Number(o.price)),
+          data
+            .filter((o) => o.status === 'ACTIVE' && o.price !== undefined)
+            .map((o) => Number(o.price)),
         );
         return live.has(1.0999) && live.has(1.1001);
       },

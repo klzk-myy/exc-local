@@ -55,7 +55,10 @@ test.describe('public routes', () => {
       await expect(notFound, `${path} hit 404`).toHaveCount(0);
       await expect(page).toHaveURL(new RegExp(`${escapeRegex(path)}$`));
       await expect(page).toHaveTitle(/.+ — Exchange/);
-      expect(consoleErrors, `${path} produced console errors:\n${consoleErrors.join('\n')}`).toHaveLength(0);
+      expect(
+        consoleErrors,
+        `${path} produced console errors:\n${consoleErrors.join('\n')}`,
+      ).toHaveLength(0);
     }
   });
 
@@ -87,7 +90,10 @@ test.describe('authed routes', () => {
       await expect(notFound, `${path} hit 404`).toHaveCount(0);
       await expect(page).toHaveURL(new RegExp(`${escapeRegex(path)}$`));
       await expect(page).toHaveTitle(/.+ — Exchange/);
-      expect(consoleErrors, `${path} produced console errors:\n${consoleErrors.join('\n')}`).toHaveLength(0);
+      expect(
+        consoleErrors,
+        `${path} produced console errors:\n${consoleErrors.join('\n')}`,
+      ).toHaveLength(0);
     }
   });
 
@@ -101,7 +107,10 @@ test.describe('authed routes', () => {
       await expect(notFound, `${path} hit 404`).toHaveCount(0);
       await expect(page).toHaveURL(new RegExp(`${escapeRegex(path)}$`));
       await expect(page).toHaveTitle(/.+ — Exchange/);
-      expect(consoleErrors, `${path} produced console errors:\n${consoleErrors.join('\n')}`).toHaveLength(0);
+      expect(
+        consoleErrors,
+        `${path} produced console errors:\n${consoleErrors.join('\n')}`,
+      ).toHaveLength(0);
     }
   });
 
@@ -114,7 +123,10 @@ test.describe('authed routes', () => {
       const notFound = page.getByText('Page not found', { exact: false });
       await expect(notFound, `${path} hit 404`).toHaveCount(0);
       await expect(page).toHaveTitle(/.+ — Exchange/);
-      expect(consoleErrors, `${path} produced console errors:\n${consoleErrors.join('\n')}`).toHaveLength(0);
+      expect(
+        consoleErrors,
+        `${path} produced console errors:\n${consoleErrors.join('\n')}`,
+      ).toHaveLength(0);
     }
   });
 

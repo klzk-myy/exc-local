@@ -56,7 +56,6 @@ import { useTheme } from './theme';
 import { ModeToggle } from './ModeToggle';
 import { LiteDashboard } from './LiteDashboard';
 
-
 // Heavy panels are their own lazy chunks — the workspace shell stays light
 // and panel remounts never lose the order draft (it's a Zustand store).
 const AdvancedOrderPanel = lazy(() =>
