@@ -10,9 +10,12 @@ go 1.26.12
 require (
 	exchange v0.0.0
 	github.com/google/flatbuffers v1.12.1
-	github.com/gorilla/websocket v1.5.3
+	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 )
 
-require golang.org/x/sys v0.49.0 // indirect
+require (
+	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/sys v0.49.0 // indirect
+)
 
 replace exchange => ../../services
