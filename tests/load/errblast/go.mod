@@ -5,4 +5,4 @@
 // minus the internal/ipc import that forced the `replace` there).
 module exchange/tests/load/errblast
 
-go 1.26.10
+go 1.26.12

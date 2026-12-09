@@ -10,7 +10,7 @@
 // imported directly.
 module exchange-testspec
 
-go 1.26.10
+go 1.26.12
 
 require (
 	exchange v0.0.0

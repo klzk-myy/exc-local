@@ -80,7 +80,7 @@ SEED_PARTITION=${SEED_PARTITION:-itest_orders_p2020_01}
 
 NETWORK=${NETWORK:-exc-dev_default}
 WORKDIR=${WORKDIR:-/tmp/trino-federation}
-CH_IMAGE=${CH_IMAGE:-clickhouse/clickhouse-server:25.8-alpine}
+CH_IMAGE=${CH_IMAGE:-exc-clickhouse:25.8.33-patched}
 
 log() { printf '[trino-federation] %s\n' "$*"; }
 die() { printf '[trino-federation] ERROR: %s\n' "$*" >&2; exit 1; }

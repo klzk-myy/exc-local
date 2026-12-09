@@ -11,7 +11,7 @@
 # Usage: ./deploy/scripts/ch_replication_drill.sh [cleanup]
 set -uo pipefail
 
-IMAGE="clickhouse/clickhouse-server:25.8-alpine"
+IMAGE="${CH_IMAGE:-exc-clickhouse:25.8.33-patched}"
 TAG="ch-drill-$$"
 NET="$TAG-net"
 KEEPER="$TAG-keeper"
@@ -37,6 +37,11 @@ trap cleanup EXIT
 q() { docker exec "$1" clickhouse-client -q "$2" 2>/dev/null; }
 
 log "== clickhouse replication drill (RPO≤60s via replication) =="
+
+if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    log "building patched ClickHouse image $IMAGE"
+    docker build -t "$IMAGE" deploy/clickhouse >/dev/null
+fi
 
 docker network create "$NET" >/dev/null
 
